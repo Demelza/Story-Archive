@@ -1,0 +1,33 @@
+name: Cross-platform checks
+on: [push, pull_request]
+jobs:
+  portable:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Set up tools without game files (Linux)
+        if: runner.os == 'Linux'
+        run: ./install.sh --skip-import
+      - name: Set up tools without game files (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: install.bat --skip-import
+      - name: Native codec and managed identifiers
+        run: |
+          dotnet app/StoryViewer.dll --check-runtime
+          dotnet run --project tests/Hashing -c Release
+          dotnet run --project tests/Rendering -c Release
+      - name: Portable server and setup checks
+        shell: bash
+        run: |
+          python tests/portable_server.py
+          python tests/test_setup.py

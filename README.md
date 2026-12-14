@@ -1,2 +1,27 @@
-# Story-Archive
-An offline story reader for Blue Archive
+# Story Archive
+
+An offline reader for the Blue Archive main story, events, relationship stories, mini-stories, group stories, etc. Currently only supports the Global (Steam) release in English.
+
+## Install and start
+
+Linux:
+- Clone this repo: `git clone https://github.com/Demelza/Story-Archive.git && cd Story-Archive`
+- Run the installer: `./install.sh "/path/to/BlueArchive"` (default Steam install folder is ~/.steam/steam/steamapps/common/BlueArchive). This will extract the assets from your own game.
+- Run the server: `./run.sh`. The run.sh script accepts the following arguments: --lan (to run and share it over your local network), --no-browser (to skip opening a browser window automatically), and --port=NUMBER to use a port of your choice from the server.
+- Open your web browser and go to [127.0.0.1:48931](http://127.0.0.1:48931/). If running with the --lan argument, replace the local IP (127.0.0.1) with your server's IP on your local network (for example: 192.168.1.17).
+
+Windows:
+- Clone this repo: `git clone https://github.com/Demelza/Story-Archive.git & cd Story-Archive`
+- Run the installer from a command prompt: `install.bat "C:\path\to\BlueArchive"` (default Steam install folder is C:\/steam\steamapps\common\BlueArchive). This will extract the assets from your own game.
+- Run the server from a command prompt: `run.bat`. The run.bat script accepts the following arguments: --lan (to run and share it over your local network), --no-browser (to skip opening a browser window automatically), and --port=NUMBER to use a port of your choice from the server.
+- Open your web browser and go to [127.0.0.1:48931](http://127.0.0.1:48931/). If running with the --lan argument, replace the local IP (127.0.0.1) with your server's IP on your local network (for example: 192.168.1.17).
+
+Please note that the Windows build is currently untested as I don't have a Windows machine on hand. If any issues are found during testing, they will be corrected asap.
+
+## Update
+
+If you already have installed Story Archive and would like to update it without installing the game assets again, you can run the command `./install.sh --skip-import` (Linux) or `install.bat --skip-import` (Windows) after pulling an updated version of the repo. Note that to update after new stories are added to the game, you will have to import assets again.
+
+## Copyright
+
+This repo does not host or redistribute any of the game files. It allows anyone to provide a copy of their own game files and read the story of Blue Archive offline. All trademarks belong to their respective owners, and the author of this repo does not mean to infringe on copyright or intellectual property.

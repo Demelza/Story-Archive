@@ -1,0 +1,22 @@
+"""Decode temporary texture sheets for the stills used in relationship scenes."""
+from portraits import root, UnityPy, Path, os, ProcessPoolExecutor
+import struct
+from extract import load_bundle
+out=Path('.import/memories')
+def extract(path):
+    for obj in load_bundle(path).objects:
+        if obj.type.name not in ('TextAsset','Texture2D'):continue
+        d=obj.read()
+        name=Path(d.m_Name.lower()).name
+        if obj.type.name=='TextAsset' and name.endswith(('.atlas','.skel')):
+            (out/name).write_bytes(d.m_Script.encode('utf-8','surrogateescape'))
+        if obj.type.name=='Texture2D':
+            img=d.image.convert('RGBA')
+            with (out/(name+'.rgba')).open('wb') as f:
+                f.write(struct.pack('<II',*img.size))
+                f.write(img.tobytes())
+if __name__=='__main__':
+    out.mkdir(exist_ok=True,parents=True)
+    with ProcessPoolExecutor(max_workers=min(os.cpu_count() or 2,4)) as pool:
+        paths=sorted(root.glob('*/Windows/*-spinelobbies-*.bundle'))+sorted(root.glob('*/Windows/*spinebackground-spinebg-*.bundle'))
+        for _ in pool.map(extract,paths):pass

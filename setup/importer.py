@@ -1,0 +1,65 @@
+"""Stage and verify imported assets before replacing the active library."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+
+def locate_resource(game):
+    game = game.resolve()
+    candidates = [game, game/'BlueArchive_Data/StreamingAssets/PUB/Resource',
+                  game/'StreamingAssets/PUB/Resource', game/'PUB/Resource']
+    for candidate in candidates:
+        if (candidate/'Preload/TableBundles/ExcelDB.db').is_file():
+            if not (candidate/'Catalog/MediaResources/MediaCatalog.bytes').is_file():
+                raise ValueError('The installation is missing its media catalog.')
+            if not (candidate/'GameData/Windows').is_dir():
+                raise ValueError('Expected the Global PC installation with Windows asset bundles.')
+            return candidate
+    raise ValueError('Cannot find Preload/TableBundles/ExcelDB.db in the supplied Global PC installation.')
+
+
+def import_assets(project, source, python, node, dotnet, table_key=None):
+    source = locate_resource(source)
+    if shutil.disk_usage(project).free < 17*1024**3:
+        print('Import uses about 17 GiB for assets and temporary textures. Available space may be insufficient.', flush=True)
+    stage = Path(tempfile.mkdtemp(dir=project, prefix='.import-'))
+    env = dict(os.environ, BA_RESOURCE_ROOT=str(source), PYTHONUNBUFFERED='1')
+    if table_key:
+        env['BA_TABLE_KEY'] = table_key
+    elif (project/'.table-format').is_file():
+        env.setdefault('BA_TABLE_KEY', (project/'.table-format').read_text().strip())
+
+    def run(*command):
+        subprocess.run([str(s) for s in command], cwd=stage, env=env, check=True)
+
+    print(f'Importing from {source}\nTemporary files in {stage}', flush=True)
+    try:
+        for script in ('extract.py', 'portraits.py'):
+            run(python, project/'import'/script)
+        run(node, project/'import/poses.mjs')
+        for script in ('extras.py', 'videos.py', 'effects.py', 'memories.py'):
+            run(python, project/'import'/script)
+        run(node, project/'import/poses.mjs', '--memories')
+        run(dotnet, project/'app/StoryViewer.dll', '--memories')
+        run(dotnet, project/'app/StoryViewer.dll', '--compile')
+        run(python, project/'tests/verify.py')
+    except BaseException:
+        print(f'Import did not finish. The active library was preserved. Diagnostic files remain in {stage}', flush=True)
+        raise
+    previous = None
+    if (project/'Assets').exists():
+        previous = project/'.backups'/f'Assets-{time.time_ns()}'
+        previous.parent.mkdir(exist_ok=True)
+        (project/'Assets').rename(previous)
+    try:
+        (stage/'Assets').rename(project/'Assets')
+    except OSError:
+        if previous:
+            previous.rename(project/'Assets')
+        raise
+    shutil.rmtree(stage)
+    if previous:
+        print(f'Previous library kept at {previous}', flush=True)

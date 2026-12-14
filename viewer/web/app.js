@@ -1,0 +1,846 @@
+'use strict'
+const $ = (id) => document.getElementById(id)
+const load = async (path) => {
+  const r = await fetch('/' + path + '.json')
+  if (!r.ok) throw Error('Could not open ' + path)
+  return r.json()
+}
+const read = (key, fallback) => JSON.parse(localStorage.getItem('archive.' + key) ?? 'null') ?? fallback
+const save = (key, value) => localStorage.setItem('archive.' + key, JSON.stringify(value))
+const prefs = read('prefs', {
+  username: '',
+  volume: 0.22,
+  effects: 0.32,
+  voice: 0.8,
+  language: 'both',
+  speed: 22,
+  reduce: false,
+})
+const display = (s) =>
+  (s || '').replace(/\[USERNAME\]\s*/gi, prefs.username ? prefs.username + ' ' : '').trim()
+const element = (tag, text, cls) => {
+  const el = document.createElement(tag)
+  if (text) el.textContent = text
+  if (cls) el.className = cls
+  return el
+}
+const button = (text, action, cls) => {
+  const b = element('button', text, cls)
+  b.onclick = action
+  return b
+}
+function image(path, cls) {
+  let img = element('img', '', cls)
+  img.alt = ''
+  img.src = '/' + path
+  return img
+}
+function portraitSource(model, face, height) {
+  const pixels = height * (window.devicePixelRatio || 1)
+  const size = [832, 1248, 1664, 2496, 3328].find((n) => n + 1 >= pixels) || 3328
+  return '/pose/' + model + '/' + face + '.webp?height=' + size + '&v=2'
+}
+function portrait(img, model, face, height) {
+  img.dataset.model = model
+  img.dataset.face = face
+  const src = portraitSource(model, face, height)
+  if (img.getAttribute('src') !== src) img.src = src
+}
+let resizeTimer
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => {
+    for (const img of document.querySelectorAll('#cast img, #lead:not([hidden])')) {
+      if (img.dataset.model)
+        portrait(img, img.dataset.model, img.dataset.face, img.getBoundingClientRect().height)
+    }
+  }, 150)
+})
+const distinct = (a) => [...new Set(a)]
+const categories = [
+  'Main Story',
+  'Events',
+  'Group Stories',
+  'Mini Stories',
+  'Relationships',
+  'MomoTalk',
+  'Extras',
+  'Custom',
+]
+let episodes = [],
+  videos = {},
+  byId,
+  selection = read('shelf', { category: 'Main Story', book: '1. Foreclosure Task Force' }),
+  list = []
+if (selection.category === 'Special Operations') selection.category = 'Main Story'
+let current,
+  thread,
+  request = 0,
+  steps = [],
+  history = [],
+  state,
+  auto = false,
+  typing,
+  timer,
+  locationTimer,
+  frameId = 0,
+  presenting = false
+prefs.effects ??= 0.32
+const fx = new Audio(),
+  bgm = new Audio(),
+  voice = new Audio(),
+  sound = new Audio()
+bgm.loop = true
+function settings() {
+  bgm.volume = Number(prefs.volume)
+  fx.volume = Number(prefs.effects)
+  voice.volume = Number(prefs.voice)
+  document.body.classList.toggle('reduce', prefs.reduce)
+}
+function modal(title) {
+  stopTimer()
+  $('modalTitle').textContent = title
+  $('content').replaceChildren()
+  $('modal').showModal()
+  return $('content')
+}
+$('close').onclick = () => $('modal').close()
+$('modal').onclose = () => {
+  if (current) schedule()
+}
+for (let b of document.querySelectorAll('.settings'))
+  b.onclick = () => {
+    const area = modal('Settings')
+    area.append($('prefs').content.cloneNode(true))
+    for (let key of Object.keys(prefs)) {
+      const input = $(key),
+        attr = key === 'reduce' ? 'checked' : 'value'
+      input[attr] = prefs[key]
+      input.oninput = () => {
+        prefs[key] = input[attr]
+        save('prefs', prefs)
+        settings()
+        if (key === 'language') voice.pause()
+      }
+    }
+    $('full').onclick = () =>
+      document.fullscreenElement
+        ? document.exitFullscreen()
+        : document.documentElement.requestFullscreen()
+  }
+window.onunhandledrejection = (e) => (modal('Unable to open').textContent = e.reason.message)
+function updateResume() {
+  const last = byId.get(read('last', ''))
+  $('resume').hidden = !last
+  if (last) {
+    $('resume').title = last.title
+    $('resume').onclick = () => {
+      select(last)
+      if (last.category !== 'MomoTalk') openStory(last, true)
+    }
+  }
+}
+function select(ep) {
+  $('query').value = ''
+  selection = { category: ep.category, book: ep.book, chapter: ep.chapter }
+  renderLibrary(true)
+}
+const art = {
+  '1.': ['bg_abydoscouncilroom', 'shiroko'],
+  '2.': ['bg_view_sky', 'aris'],
+  '3.': ['bg_view_sky2', 'hihumi'],
+  '4.': ['bg_view_schale', 'miyako'],
+  '5.': ['bg_view_sky2', 'ch0222'],
+  '6.': ['bg_view_sky', 'saori'],
+  'Final:': ['bg_view_schale_erode', 'shiroko'],
+  Prologue: ['bg_aronaroom', 'arona'],
+}
+function renderLibrary(scroll = false) {
+  const q = $('query').value.toLowerCase().trim()
+  const cat = selection.category
+  $('tabs').replaceChildren(
+    ...categories.map((c) =>
+      button(
+        c,
+        () => {
+          $('query').value = ''
+          selection = { category: c }
+          $('books').scrollTop = 0
+          renderLibrary(true)
+        },
+        c === cat && !q ? 'selected' : '',
+      ),
+    ),
+  )
+  const all = episodes.filter((e) =>
+    q
+      ? [e.book, e.chapter, e.title, e.id, e.groups.join(' ')].join(' ').toLowerCase().includes(q)
+      : e.category === cat,
+  )
+  const shelves = Map.groupBy(all, (e) => e.category + '|' + e.book)
+  let key = cat + '|' + selection.book
+  if (!shelves.has(key)) key = shelves.keys().next().value
+  const side = $('books')
+  side.replaceChildren()
+  if (!key) {
+    ++request
+    side.textContent = !q && cat === 'Custom' ? 'No custom stories yet.' : 'No matching stories.'
+    $('details').hidden = $('chat').hidden = true
+    return
+  }
+  const group = shelves.get(key),
+    first = group[0]
+  selection.category = first.category
+  selection.book = first.book
+  const chapters = distinct(group.map((e) => e.chapter))
+  if (!chapters.includes(selection.chapter)) selection.chapter = chapters[0]
+  if (!q) save('shelf', selection)
+  for (const [id, items] of shelves) {
+    const e = items[0],
+      student = ['MomoTalk', 'Relationships'].includes(e.category)
+    const b = button(
+      '',
+      () => {
+        selection = { category: e.category, book: e.book }
+        renderLibrary()
+      },
+      'book' + (id === key ? ' selected' : '') + (student ? ' student' : ''),
+    )
+    const thumb = e.art || e.icon
+    const pic = thumb ? image('covers/' + thumb) : element('div', e.book[0], 'placeholder')
+    pic.loading = 'lazy'
+    const title = element('span', e.book)
+    if (!student || q)
+      title.prepend(element('small', q ? e.category.toUpperCase() : items.length + ' EPISODES'))
+    b.append(pic, title)
+    side.append(b)
+    if (scroll && id === key)
+      requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+  }
+  const chat = first.category === 'MomoTalk'
+  ++request
+  $('details').hidden = chat
+  $('chat').hidden = !chat
+  if (chat) {
+    openChat(first)
+    return
+  }
+  thread = null
+  $('book').textContent = first.book
+  $('book').style.fontSize = first.book.length > 50 ? 'clamp(16px,1.8vw,28px)' : ''
+  $('kind').textContent = first.category
+  const [background, model] = art[first.book.split(' ')[0]] || ['bg_view_schale', '']
+  const event = first.category === 'Events' && first.art
+  $('banner').style.backgroundImage =
+    'url("/' + (event ? 'covers/' + first.art : 'images/' + background + '.jpg') + '")'
+  const lead = $('lead')
+  const cast = first.icon
+    ? first.icon.replace(/^(student|npc)_portrait_/, '').replace('.webp', '')
+    : model
+  lead.hidden = !cast
+  lead.onerror = () => (lead.hidden = true)
+  if (cast) portrait(lead, cast + '_spr', '01', lead.getBoundingClientRect().height)
+  $('chapter').replaceChildren(...chapters.map((c) => new Option(c, c, false, c === selection.chapter)))
+  $('chapter').onchange = () => {
+    selection.chapter = $('chapter').value
+    if (!q) save('shelf', selection)
+    showEpisodes(group, q)
+  }
+  showEpisodes(group, q)
+}
+function showEpisodes(group, q) {
+  list = group.filter((e) => e.chapter === selection.chapter)
+  $('amount').textContent = list.length + (list.length === 1 ? ' episode' : ' episodes')
+  $('episodes').replaceChildren(
+    ...list.map((e, i) => {
+      const progress = read(e.id, null)
+      const el = button('', () => start(e), 'ep')
+      const name = element('span', e.title)
+      if (progress?.at > 0 && !progress.done) name.prepend(element('small', 'IN PROGRESS'))
+      el.append(
+        element('b', q ? '›' : String(i + 1).padStart(2, '0')),
+        name,
+        element('em', progress?.done ? '✓' : '▶'),
+      )
+      return el
+    }),
+  )
+  $('episodes').scrollTop = 0
+}
+$('query').oninput = () => renderLibrary(true)
+function start(ep) {
+  const progress = read(ep.id, null)
+  if (!progress?.at || progress.done) {
+    openStory(ep)
+    return
+  }
+  const area = modal('Continue reading?')
+  area.append(
+    element('p', ep.title),
+    button('Continue', () => openStory(ep, true), 'gold'),
+    button('Start over', () => openStory(ep)),
+  )
+}
+
+// Follow the message group links. Only messages with condition 3 are replies.
+async function openChat(ep) {
+  const ticket = ++request
+  const messages = await load('scenes/' + ep.id)
+  if (ticket !== request) return
+  const groups = Map.groupBy(messages, (m) => m.group)
+  thread = ep
+  $('contact').textContent = ep.book
+  const chat = $('messages')
+  let answers = read(ep.id, [])
+  const draw = () => {
+    chat.replaceChildren()
+    $('reply').replaceChildren()
+    const seen = new Set()
+    let id = messages[0].group,
+      i = 0
+    while (id && !seen.has(id) && groups.has(id)) {
+      seen.add(id)
+      const block = groups.get(id),
+        reply = block[0].reply
+      if (reply && answers[i] === undefined) {
+        block.forEach((m, index) =>
+          $('reply').append(
+            button(display(m.text) || 'Reply', () => {
+              answers.push(index)
+              save(ep.id, answers)
+              save('last', ep.id)
+              updateResume()
+              draw()
+            }),
+          ),
+        )
+        break
+      }
+      const show = reply ? [block[answers[i++]] || block[0]] : block
+      for (const m of show) {
+        const row = element('div', '', reply ? 'bubble mine' : 'bubble')
+        if (!reply && ep.icon) row.append(image('covers/' + ep.icon, 'avatar'))
+        const body = element('div')
+        if (!reply) body.append(element('b', ep.book))
+        if (m.text) body.append(element('p', display(m.text)))
+        if (m.image) body.append(image('images/' + m.image, 'attachment'))
+        row.append(body)
+        chat.append(row)
+        const story = byId.get('r' + m.story)
+        if (story) chat.append(button('♡  ' + story.title + '   ▶', () => start(story), 'invite'))
+      }
+      id = show.at(-1).next
+    }
+    if (!$('reply').childElementCount) $('reply').textContent = 'End of conversation'
+    chat.scrollTop = chat.scrollHeight
+  }
+  $('restartChat').onclick = () => {
+    answers = []
+    save(ep.id, answers)
+    draw()
+  }
+  draw()
+}
+
+// Apply commands up to a visible beat. Capture the stage at each stop for back/log.
+const initial = () => ({
+  at: -1,
+  cast: {},
+  branch: 0,
+  bg: 'bg_black.jpg',
+  music: '',
+  popup: '',
+  place: '',
+})
+function cue(c, scene = state) {
+  let slot = c.slot || 0
+  if (c.action === 'hide' && !slot) {
+    scene.cast = {}
+    return
+  }
+  if (c.face) {
+    if (c.model) {
+      const previous = scene.cast[slot]
+      scene.cast[slot] = {
+        model: c.model,
+        face: c.face,
+        action: '',
+        position: previous?.model === c.model ? previous.position : slot,
+      }
+    } else delete scene.cast[slot]
+  }
+  const actor = scene.cast[slot]
+  if (!actor) return
+  if (['d', 'dl', 'dr', 'hide', 'falldownl', 'falldownr'].includes(c.action)) delete scene.cast[slot]
+  else if (/^m[1-5]$/.test(c.action)) {
+    // Script slots identify actors throughout a scene. Movement only changes
+    // their screen position. Later expressions still address the original slot.
+    actor.position = Number(c.action[1])
+  } else if (c.action === 'closeup') actor.close = true
+  else if (c.action === 'black') actor.black = true
+  else if (['greeting', 'jump', 'hophop', 'shake', 'stiff'].includes(c.action)) actor.action = c.action
+}
+function advance(choice, quiet = false) {
+  if (presenting && !quiet) return
+  if (state.at >= steps.length) return
+  if (choice !== undefined) {
+    state.branch = choice.id
+    history.at(-1).answer = choice
+  }
+  for (const a of Object.values(state.cast)) {
+    a.action = ''
+    a.close = false
+  }
+  state.popup = ''
+  let changed = false
+  state.effect = ''
+  while (++state.at < steps.length) {
+    const s = steps[state.at]
+    if (s.reset) {
+      state.cast = {}
+      state.branch = 0
+      state.place = ''
+      continue
+    }
+    if (s.branch && s.branch !== state.branch) continue
+    if (s.bg) {
+      changed = state.bg !== s.bg
+      state.bg = s.bg
+      state.place = ''
+    }
+    if (s.music !== undefined) state.music = s.music
+    if (s.sound) state.effect = s.sound
+    if (s.popup) state.popup = s.popup
+    for (const c of s.cues || []) cue(c)
+    if (s.type === 'place') {
+      state.place = s.text
+      continue
+    }
+    if (
+      s.text ||
+      videos[s.video] ||
+      (s.wait >= 750 && changed && state.bg !== 'bg_black.jpg' && !Object.keys(state.cast).length)
+    ) {
+      history.push(structuredClone(state))
+      if (!quiet) render()
+      state.place = ''
+      return
+    }
+  }
+  if (!quiet) finish()
+}
+function options(text) {
+  if (!/^\s*\[n?s\d*\]/i.test(text) && !text?.includes('[as1]')) return []
+  return [...text.matchAll(/\[[na]?s(\d*)\]\s*([\s\S]*?)(?=\[[na]?s\d*\]|$)/gi)].map((m) => ({
+    id: Number(m[1]),
+    text: m[2].trim(),
+  }))
+}
+function snapshot(done = false) {
+  save(current.id, { at: state.at, done, answers: history.filter((x) => x.answer).map((x) => x.answer) })
+  save('last', current.id)
+}
+async function openStory(ep, resume = false) {
+  $('modal').close()
+  stopPreloading()
+  stopMedia()
+  ++frameId
+  presenting = true
+  $('stage').setAttribute('aria-busy', 'true')
+  const ticket = ++request
+  let parts
+  try {
+    parts = await Promise.all(ep.groups.map((id) => load('scenes/' + id)))
+  } catch (error) {
+    if (ticket === request) presentationReady()
+    throw error
+  }
+  if (ticket !== request) return
+  steps = parts.flatMap((s) => [{ reset: true }, ...s])
+  current = ep
+  auto = false
+  $('auto').classList.remove('on')
+  $('reader').hidden = false
+  $('library').hidden = true
+  $('stage').classList.remove('clean')
+  state = initial()
+  history = []
+  const saved = resume ? read(ep.id, null) : null
+  advance(undefined, true)
+  let choice = 0
+  while (saved && state.at < saved.at && state.at < steps.length) {
+    const answer = options(steps[state.at].text).length ? saved.answers[choice++] : undefined
+    advance(answer, true)
+  }
+  if (state.at >= steps.length) finish()
+  else await render()
+}
+function presentationReady() {
+  presenting = false
+  $('stage').setAttribute('aria-busy', 'false')
+}
+function stopTimer() {
+  clearTimeout(timer)
+}
+function stopMedia() {
+  stopTimer()
+  clearInterval(typing)
+  typing = null
+  clearTimeout(locationTimer)
+  voice.onended = null
+  fx.pause()
+  voice.pause()
+  sound.pause()
+  $('film').pause()
+  $('film').hidden = true
+}
+function play(audio, path) {
+  audio.src = '/' + path
+  audio.play().catch(() => {})
+}
+function music(path) {
+  if (bgm.dataset.track === path) return
+  bgm.dataset.track = path
+  bgm.pause()
+  if (path && path !== 'mute.ogg') play(bgm, 'music/' + path)
+}
+function schedule() {
+  stopTimer()
+  if (!current || presenting || $('modal').open || typing || !$('choices').hidden || !$('film').hidden)
+    return
+  const s = steps[state.at]
+  if (!s) return
+  if (!s.text || auto) {
+    timer = setTimeout(
+      () => {
+        if (voice.paused || voice.ended) next()
+        else
+          voice.onended = () => {
+            if (auto && !$('modal').open) next()
+          }
+      },
+      !s.text ? Math.min(s.wait, 2000) : Math.max(1450, display(s.text).length * 27),
+    )
+  }
+}
+function commitCast(actors) {
+  const cast = $('cast')
+  const keep = new Set()
+  for (const fresh of actors) {
+    const previous = [...cast.children].find(
+      (img) => img.dataset.slot === fresh.dataset.slot && img.dataset.model === fresh.dataset.model,
+    )
+    const img = previous?.src === fresh.src ? previous : fresh
+    const target = fresh.style.left
+    if (img === previous) {
+      if (
+        ['greeting', 'jump', 'hophop', 'shake', 'stiff'].some((name) => fresh.classList.contains(name))
+      ) {
+        // Restart a repeated action even if the previous instance has finished.
+        img.style.animation = 'none'
+        img.getBoundingClientRect()
+      }
+      img.className = fresh.className
+      img.style.cssText = fresh.style.cssText
+    } else if (previous) {
+      // A new expression can arrive on the same beat as a move. Decode first,
+      // then start its transition from the actor's current on-screen position.
+      fresh.style.left = getComputedStyle(previous).left
+      cast.replaceChild(fresh, previous)
+      fresh.getBoundingClientRect()
+      fresh.style.left = target
+    } else cast.append(img)
+    keep.add(img)
+  }
+  for (const img of [...cast.children]) if (!keep.has(img)) img.remove()
+}
+let preloadController
+const preloaded = new Map()
+let preloadedPixels = 0
+function stopPreloading() {
+  preloadController?.abort()
+}
+function upcomingAssets() {
+  if (options(steps[state.at]?.text).length || steps[state.at]?.video) return []
+  const preview = structuredClone(state)
+  preview.popup = ''
+  for (const actor of Object.values(preview.cast)) actor.close = false
+  const assets = new Set()
+  let count = 0,
+    changed = false
+  const height = $('stage').clientHeight * 1.15556
+  for (let i = state.at + 1; i < steps.length && count < 3; i++) {
+    const step = steps[i]
+    if (step.reset) {
+      preview.cast = {}
+      preview.branch = 0
+      continue
+    }
+    if (step.branch && step.branch !== preview.branch) continue
+    if (step.video) break
+    if (step.bg) {
+      changed = preview.bg !== step.bg
+      preview.bg = step.bg
+    }
+    if (step.popup) preview.popup = step.popup
+    for (const command of step.cues || []) cue(command, preview)
+    if (step.type === 'place') continue
+    if (
+      !step.text &&
+      !(
+        step.wait >= 750 &&
+        changed &&
+        preview.bg !== 'bg_black.jpg' &&
+        !Object.keys(preview.cast).length
+      )
+    )
+      continue
+    assets.add('/images/' + preview.bg)
+    if (preview.popup) assets.add('/images/' + preview.popup)
+    for (const actor of Object.values(preview.cast)) {
+      const face = /^[a-zA-Z0-9_-]+$/.test(actor.face) ? actor.face : '01'
+      assets.add(portraitSource(actor.model, face, height * (actor.close ? 1.13 : 1)))
+      actor.close = false
+    }
+    count++
+    preview.popup = ''
+    changed = false
+    // Future commands depend on the response. Continue warming after it is chosen.
+    if (options(step.text).length) break
+  }
+  return [...assets].map((path) => new URL(path, location.href).href)
+}
+function preloadNext(stamp) {
+  stopPreloading()
+  const controller = (preloadController = new AbortController())
+  const assets = upcomingAssets()
+  setTimeout(async () => {
+    // Load in reading order, one at a time. Advancing invalidates the remaining
+    // work so speculative renders cannot queue ahead of the visible line.
+    for (const url of assets) {
+      if (stamp !== frameId || !current || controller.signal.aborted) return
+      if (preloaded.has(url)) continue
+      const img = new Image()
+      img.fetchPriority = 'low'
+      const cancel = () => img.removeAttribute('src')
+      controller.signal.addEventListener('abort', cancel, { once: true })
+      try {
+        img.src = url
+        await img.decode()
+        if (controller.signal.aborted) return
+        preloaded.set(url, img)
+        preloadedPixels += img.naturalWidth * img.naturalHeight
+        // Keep decoded images around for fast swaps with a bounded memory cost.
+        while (preloadedPixels > 32000000 && preloaded.size > 1) {
+          const oldest = preloaded.keys().next().value
+          const image = preloaded.get(oldest)
+          preloadedPixels -= image.naturalWidth * image.naturalHeight
+          preloaded.delete(oldest)
+        }
+      } catch {
+      } finally {
+        controller.signal.removeEventListener('abort', cancel)
+      }
+    }
+  }, 0)
+}
+async function render() {
+  stopMedia()
+  const stamp = ++frameId
+  const s = steps[state.at],
+    view = history.at(-1)
+  if (!s) return
+  presenting = true
+  $('stage').setAttribute('aria-busy', 'true')
+  const actors = []
+  for (let [slot, a] of Object.entries(state.cast)) {
+    const face = /^[a-zA-Z0-9_-]+$/.test(a.face) ? a.face : '01'
+    const img = element('img', '', a.action)
+    img.alt = ''
+    img.dataset.slot = slot
+    portrait(img, a.model, face, $('stage').clientHeight * 1.15556 * (a.close ? 1.13 : 1))
+    img.style.left = 50 + ((a.position ?? Number(slot)) - 3) * 14.2 + '%'
+    img.style.zIndex = String(slot == s.speaker ? 2 : 1)
+    img.classList.toggle('dim', !!s.speaker && slot != s.speaker)
+    img.classList.toggle('black', !!a.black)
+    img.classList.toggle('closeup', !!a.close)
+    actors.push(img)
+  }
+  const background = image('images/' + state.bg)
+  const popup = state.popup ? image('images/' + state.popup) : null
+  await Promise.allSettled([...actors, background, ...(popup ? [popup] : [])].map((img) => img.decode()))
+  if (stamp !== frameId || !current || state.at !== view.at) return
+  // Commit the prepared visuals, motion, audio and text in one browser frame.
+  // Image rendering or LAN transfer latency can delay the beat, never its
+  // character update relative to dialogue that has already started.
+  commitCast(actors)
+  presentationReady()
+  snapshot()
+  $('back').disabled = history.length < 2
+  $('progress').value = (state.at + 1) / steps.length
+  $('background').style.backgroundImage = 'url("' + background.src + '")'
+  $('popup').hidden = !state.popup
+  if (state.popup) $('popup').src = '/images/' + state.popup
+  $('location').hidden = !view.place
+  $('location').textContent = display(view.place)
+  locationTimer = setTimeout(() => ($('location').hidden = true), 2600)
+  const film = videos[s.video]
+  if (film) {
+    music('')
+    $('film').hidden = false
+    play($('film'), 'video/' + film[0])
+    if (film[1]) play(sound, 'video/' + film[1])
+  } else music(state.music)
+  if (state.effect && prefs.effects > 0) play(fx, 'effects/' + state.effect)
+  const clip = { kr: s.korean, jp: s.japanese, both: s.japanese || s.korean }[prefs.language]
+  if (clip) play(voice, clip)
+  const text = display(s.text)
+  const choices = options(text)
+  $('choices').hidden = !choices.length
+  $('choices').replaceChildren(...choices.map((c) => button(c.text, () => advance(c))))
+  if (text.includes('[as1]')) $('choices').prepend(element('strong', text.split('[as1]')[0]))
+  $('dialogue').hidden = !!choices.length || !text
+  const centered =
+    ['title', 'next'].includes(s.type) || (s.type === 'caption' && !state.bg.endsWith('.webp'))
+  $('dialogue').classList.toggle('center', centered)
+  const parts = centered && s.type !== 'caption' ? text.split(';') : [text]
+  $('speaker').textContent = parts.length > 1 ? parts.shift() : display(s.name)
+  $('club').textContent = display(s.club)
+  const line = $('line'),
+    full = parts.join(';')
+  line.style.fontSize = ''
+  line.textContent = full
+  if (!centered && !choices.length && text) {
+    const limit = $('stage').clientHeight * 0.18
+    let size = 1.88
+    while (line.scrollHeight > limit && size > 1) {
+      size -= 0.08
+      line.style.fontSize = size + 'cqw'
+    }
+  }
+  if (!centered && !choices.length && text && Number(prefs.speed) > 0 && !prefs.reduce) {
+    let n = 0
+    line.textContent = ''
+    typing = setInterval(() => {
+      line.textContent = full.slice(0, ++n)
+      if (n >= full.length) {
+        clearInterval(typing)
+        typing = null
+        schedule()
+      }
+    }, Number(prefs.speed))
+  }
+  schedule()
+  preloadNext(stamp)
+}
+function next() {
+  if (!current || presenting || $('modal').open) return
+  if ($('stage').classList.contains('clean')) {
+    $('stage').classList.remove('clean')
+    return
+  }
+  if (typing) {
+    clearInterval(typing)
+    typing = null
+    $('line').textContent = display(steps[state.at].text)
+    schedule()
+    return
+  }
+  if ($('choices').hidden) advance()
+}
+function seek(index) {
+  if (index < 0) return
+  history.length = index + 1
+  delete history.at(-1).answer
+  state = structuredClone(history.at(-1))
+  $('modal').close()
+  render()
+  state.place = ''
+}
+function exit() {
+  stopMedia()
+  stopPreloading()
+  music('')
+  current = null
+  ++frameId
+  ++request
+  presentationReady()
+  $('reader').hidden = true
+  $('library').hidden = false
+  $('modal').close()
+  updateResume()
+  if (!thread) {
+    const pos = $('episodes').scrollTop
+    renderLibrary()
+    $('episodes').scrollTop = pos
+  }
+}
+function finish() {
+  stopMedia()
+  stopPreloading()
+  ++frameId
+  presentationReady()
+  music('')
+  snapshot(true)
+  const area = modal('Episode complete')
+  const following = list[list.indexOf(current) + 1]
+  area.append(element('p', current.title))
+  if (!thread && following && list.includes(current))
+    area.append(button('Next  ›  ' + following.title, () => openStory(following), 'gold'))
+  area.append(
+    button('Replay', () => openStory(current)),
+    button(thread ? 'Return to MomoTalk' : 'Back to library', exit),
+  )
+}
+$('film').onended = next
+$('stage').onclick = (e) => {
+  if (!e.target.closest('button')) next()
+}
+$('exit').onclick = exit
+$('back').onclick = () => seek(history.length - 2)
+$('hide').onclick = () => $('stage').classList.toggle('clean')
+$('auto').onclick = () => {
+  auto = !auto
+  $('auto').classList.toggle('on', auto)
+  schedule()
+}
+$('log').onclick = () => {
+  const area = modal('Story log')
+  history.forEach((v, i) => {
+    const s = steps[v.at]
+    if (!s.text) return
+    const item = button(display(v.answer?.text || s.text), () => seek(i), 'history')
+    if (s.name) item.prepend(element('b', s.name + '  '))
+    area.append(item)
+  })
+  area.scrollTop = area.scrollHeight
+}
+document.addEventListener('keydown', (e) => {
+  if (!current || $('modal').open) return
+  if (!$('choices').hidden) {
+    if (['1', '2', '3', '4'].includes(e.key))
+      $('choices').querySelectorAll('button')[Number(e.key) - 1]?.click()
+    if (['Enter', ' '].includes(e.key) && e.target.closest('#choices')) return
+  }
+  if ([' ', 'ArrowRight', 'Enter'].includes(e.key)) {
+    e.preventDefault()
+    next()
+  }
+  if (e.key === 'ArrowLeft') seek(history.length - 2)
+  if (e.key === 'Escape') exit()
+  if (e.key.toLowerCase() === 'h') $('hide').click()
+})
+$('modal').oncancel = (e) => {
+  if (current && state.at >= steps.length) {
+    e.preventDefault()
+    exit()
+  }
+}
+settings()
+Promise.all([load('library'), load('video/index')]).then(([data, films]) => {
+  episodes = data
+  videos = films
+  byId = new Map(data.map((e) => [e.id, e]))
+  renderLibrary(true)
+  updateResume()
+})

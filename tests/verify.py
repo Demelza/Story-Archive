@@ -1,0 +1,70 @@
+"""Verify every reference using only the offline library, without the game."""
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+
+assets = Path(sys.argv[1] if len(sys.argv)>1 else 'Assets')
+
+def read(path):
+    return json.loads((assets/path).read_text())
+
+def require(folder, filename):
+    if filename:
+        path = assets/folder/filename
+        assert path.is_file() and path.stat().st_size, path
+
+episodes=read('library.json')
+ids={e['id'] for e in episodes}
+assert len(ids)==len(episodes)
+videos=read('video/index.json')
+scenes=set()
+actors=set()
+lines=messages=0
+for e in episodes:
+    for key in ('icon','art'):
+        require('covers',e[key])
+    if e['category']=='MomoTalk':
+        rows=read('scenes/'+e['id']+'.json')
+        messages+=len(rows)
+        links={}
+        for m in rows:
+            require('images',m.get('image'))
+            if m.get('story'):
+                assert 'r'+str(m['story']) in ids, m['story']
+            links.setdefault(m['group'],set()).add(m.get('next'))
+        seen=set()
+        todo=[rows[0]['group']]
+        while todo:
+            group=todo.pop()
+            # Some terminal messages point beyond the last group in this release.
+            if group in links and group not in seen:
+                seen.add(group)
+                todo.extend(links[group])
+        assert seen==set(links),e['id']
+    else:
+        assert e['groups'],e['id']
+        scenes.update(e['groups'])
+for group in scenes:
+    rows=read(f'scenes/{group}.json')
+    assert any((s.get('text') or s.get('video')) and not s.get('branch') for s in rows),group
+    for s in rows:
+        lines+=bool(s.get('text'))
+        for key,folder in [('bg','images'),('popup','images'),('music','music'),('sound','effects'),
+                           ('korean',''),('japanese','')]:
+            require(folder,s.get(key))
+        if s.get('video'):
+            for f in videos[s['video']]:
+                require('video',f)
+        for cue in s.get('cues',[]):
+            if cue['model']:
+                actors.add(cue['model'])
+for model in actors:
+    data=read('cast/'+model+'.json')
+    assert 'default' in data['poses']
+    for layer in data['layers']:
+        require('cast',layer['page']+'.webp')
+        assert len(layer['uv'])==len(layer['xy'])
+        assert all(0<=2*i<len(layer['xy']) for i in layer['triangles'])
+print(Counter(e['category'] for e in episodes))
+print(f'Checked {len(scenes)} scenes, {lines} text entries, {messages} messages and {len(actors)} character models.')

@@ -1,0 +1,4 @@
+UnityPy==1.25.4
+sqlcipher3-binary==0.6.0; sys_platform != 'win32'
+sqlcipher3==0.6.5; sys_platform == 'win32'
+xxhash==4.1.0

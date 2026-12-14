@@ -1,0 +1,17 @@
+/BlueArchive/
+/Assets/
+/Assets.previous/
+/app/
+/.import/
+/.venv/
+/.table-format
+/import/node_modules/
+__pycache__/
+bin/
+obj/
+/.import-*/
+/.tools/
+/.publish-*/
+/.backups/
+/.setup-state.json
+/setup/__pycache__/

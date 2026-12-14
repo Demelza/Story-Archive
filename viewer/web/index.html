@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Story Archive</title>
+    <link rel="icon" href="/covers/npc_portrait_arona.webp" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <main id="library">
+      <header>
+        <div class="brand">
+          <svg width="35" height="35" viewBox="0 0 36 36" fill="currentColor">
+            <path d="M2 7l14 3v21L2 27zm32 0-14 3v21l14-4z" />
+            <path fill="#35ceff" d="M18 0l2 5 5 1-5 2-2 6-2-6-5-2 5-1z" /></svg
+          >Story Archive
+        </div>
+        <div class="tools">
+          <button class="gold" id="resume" hidden>▶ Continue</button>
+          <label class="search"
+            ><svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+            >
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 7 7" /></svg
+            ><input
+              id="query"
+              type="search"
+              placeholder="Search all stories"
+              aria-label="Search all stories"
+          /></label>
+          <button class="settings" title="Settings" aria-label="Settings">⚙</button>
+        </div>
+      </header>
+      <nav id="tabs"></nav>
+      <section id="shelves">
+        <aside id="books"></aside>
+        <article id="details">
+          <div id="hero">
+            <div id="banner"></div>
+            <img id="lead" alt="" />
+            <div id="heading">
+              <small id="kind"></small>
+              <h1 id="book"></h1>
+            </div>
+          </div>
+          <div id="chapters">
+            <select id="chapter" aria-label="Choose chapter"></select
+            ><span id="amount"></span>
+          </div>
+          <div id="episodes"></div>
+        </article>
+        <article id="chat" hidden>
+          <div class="pink">
+            <strong>MomoTalk</strong><span id="contact"></span
+            ><button id="restartChat">↻ Restart</button>
+          </div>
+          <div id="messages"></div>
+          <div id="reply"></div>
+        </article>
+      </section>
+    </main>
+    <main id="reader" hidden>
+      <section id="stage">
+        <div id="background"></div>
+        <div id="cast"></div>
+        <img id="popup" hidden alt="" />
+        <video id="film" playsinline hidden></video>
+        <div id="location" hidden></div>
+        <div id="dialogue">
+          <div id="who"><b id="speaker"></b><span id="club"></span></div>
+          <div id="line"></div>
+          <i></i>
+        </div>
+        <div id="choices" hidden></div>
+        <div id="controls">
+          <button id="exit">‹ Library</button>
+          <div>
+            <button id="back" title="Previous line">◀</button><button id="auto">AUTO</button
+            ><button id="log">LOG</button><button class="settings" aria-label="Settings">⚙</button
+            ><button id="hide" title="Hide interface">−</button>
+          </div>
+        </div>
+        <progress id="progress"></progress>
+      </section>
+    </main>
+    <dialog id="modal">
+      <div class="bar">
+        <strong id="modalTitle"></strong><button id="close" aria-label="Close">×</button>
+      </div>
+      <section id="content"></section>
+    </dialog>
+    <template id="prefs">
+      <label
+        >Sensei’s name <input id="username" maxlength="24" placeholder="Leave blank for Sensei"
+      /></label>
+      <label
+        >Text speed
+        <select id="speed">
+          <option value="42">Slow</option>
+          <option value="22">Normal</option>
+          <option value="10">Fast</option>
+          <option value="0">Instant</option>
+        </select></label
+      >
+      <label>Music <input id="volume" type="range" min="0" max="1" step=".01" /></label>
+      <label>Sound effects <input id="effects" type="range" min="0" max="1" step=".01" /></label>
+      <label
+        >Voice
+        <select id="language">
+          <option value="both">Any available</option>
+          <option value="jp">Japanese</option>
+          <option value="kr">Korean</option>
+          <option value="off">Off</option>
+        </select></label
+      >
+      <label>Voice volume <input id="voice" type="range" min="0" max="1" step=".01" /></label>
+      <label>Reduced motion <input id="reduce" type="checkbox" /></label>
+      <button id="full">Toggle fullscreen</button>
+      <p>
+        Click, Space or → to advance. ← goes back. H hides the interface. Esc returns to the library.
+      </p>
+    </template>
+  </body>
+</html>
