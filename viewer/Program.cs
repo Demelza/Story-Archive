@@ -134,7 +134,15 @@ async Task Serve(HttpContext ctx)
             return;
         }
         string file;
-        if (Regex.IsMatch(path, @"^/(?:index\.html|style\.css|[a-z]+\.js)$")) file = Path.Join(web, path);
+        if (path == "/fonts.css")
+        {
+            response.ContentType = "text/css; charset=utf-8";
+            file = Path.Join(assets, "fonts", "story.css");
+            // Older imported libraries can still open without the optional fonts.
+            if (!File.Exists(file)) return;
+        }
+        else if (Regex.IsMatch(path, @"^/fonts/[a-zA-Z0-9_-]+\.ttf$")) file = Path.Join(assets, path);
+        else if (Regex.IsMatch(path, @"^/(?:index\.html|style\.css|[a-z]+\.js)$")) file = Path.Join(web, path);
         else if (Regex.IsMatch(path, @"^/(?:library\.json|(?:scenes|images|music|effects|kr|jp|covers|video)/[^/]+\.(?:json|webp|jpg|png|ogg|wav|mp4))$"))
         {
             var relative = Uri.UnescapeDataString(path[1..]);
@@ -154,6 +162,7 @@ async Task Serve(HttpContext ctx)
             ".wav" => "audio/wav",
             ".ogg" => "audio/ogg",
             ".mp4" => "video/mp4",
+            ".ttf" => "font/ttf",
             _ => "application/json"
         };
         await using var stream = File.OpenRead(file);

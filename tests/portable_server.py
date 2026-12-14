@@ -33,10 +33,19 @@ with tempfile.TemporaryDirectory(prefix='story-server-') as folder:
             raise AssertionError('Server did not start')
         with client.open(url+'library.json') as response:
             assert json.load(response) == []
+        with client.open(url+'fonts.css') as response:
+            assert response.headers.get_content_type() == 'text/css' and response.read() == b''
+        (assets/'fonts').mkdir()
+        (assets/'fonts/story.css').write_text('/* imported fonts */')
+        (assets/'fonts/test.ttf').write_bytes(b'\x00\x01\x00\x00font-fixture')
+        with client.open(url+'fonts.css') as response:
+            assert response.headers.get_content_type() == 'text/css' and b'imported fonts' in response.read()
+        with client.open(url+'fonts/test.ttf') as response:
+            assert response.headers.get_content_type() == 'font/ttf' and response.read().endswith(b'font-fixture')
         request = urllib.request.Request(url+'music/test.ogg', headers={'Range':'bytes=10-19'})
         with client.open(request) as response:
             assert response.status == 206 and response.read() == bytes(range(10,20))
-        print('Portable server startup, library and byte ranges passed')
+        print('Portable server startup, library, optional fonts and byte ranges passed')
     finally:
         proc.terminate()
         proc.communicate(timeout=10)

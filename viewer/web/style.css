@@ -374,6 +374,11 @@ select {
   height: 100dvh;
 }
 #stage {
+  /* UIScenarioNew uses a 1440-unit canvas. The reader fits it into 16:9. */
+  --game-unit: calc(100cqw / 2560);
+  --story-outline: calc(3 * var(--game-unit));
+  font-family: 'Archive Story', 'DejaVu Sans', Arial, sans-serif;
+  font-synthesis: none;
   width: min(100vw, 177.778dvh);
   aspect-ratio: 16/9;
   position: relative;
@@ -468,7 +473,8 @@ select {
 #controls button {
   pointer-events: auto;
   font:
-    bold 1.25cqw 'DejaVu Sans',
+    bold 1.25cqw 'Archive Story',
+    'DejaVu Sans',
     sans-serif;
   height: 3.3cqw;
   color: #213b50;
@@ -490,33 +496,47 @@ select {
   left: 0;
   width: 100%;
   height: 35%;
-  padding: 3.4% 12% 1%;
+  padding: calc(31 * var(--game-unit)) 12% 1%;
   background: linear-gradient(transparent, #07162bce 27%, #06142be8);
-  text-shadow: 0 2px 3px #061829;
+  text-shadow:
+    var(--story-outline) 0 #29415a,
+    calc(-1 * var(--story-outline)) 0 #29415a,
+    0 var(--story-outline) #29415a,
+    0 calc(-1 * var(--story-outline)) #29415a,
+    var(--story-outline) var(--story-outline) #29415a,
+    calc(-1 * var(--story-outline)) var(--story-outline) #29415a,
+    var(--story-outline) calc(-1 * var(--story-outline)) #29415a,
+    calc(-1 * var(--story-outline)) calc(-1 * var(--story-outline)) #29415a;
 }
 #who {
   border-bottom: 1px solid #c7e4f572;
-  height: 3.2cqw;
+  height: calc(104.4 * var(--game-unit));
   display: flex;
-  align-items: center;
-  gap: 1.35cqw;
+  align-items: baseline;
+  gap: calc(25 * var(--game-unit));
+  line-height: 1;
+  white-space: nowrap;
 }
 #speaker {
-  font-size: 2.15cqw;
-  letter-spacing: -0.04em;
+  font-size: calc(77.4 * var(--game-unit));
+  font-weight: 700;
+  letter-spacing: var(--game-unit);
 }
 #club {
-  color: #70d9ff;
-  font-size: 1.27cqw;
-  font-weight: bold;
+  color: #7cd1ff;
+  font-size: calc(55.8 * var(--game-unit));
+  font-weight: 700;
+  letter-spacing: 0;
 }
 #line {
-  margin-top: 1cqw;
-  font-size: 1.88cqw;
-  line-height: 1.42;
+  margin-top: calc(10 * var(--game-unit));
+  font-size: calc(58 * var(--game-unit));
+  font-weight: 400;
+  line-height: calc(90 / 58);
+  max-height: calc(278 * var(--game-unit));
   white-space: pre-line;
   overflow-wrap: anywhere;
-  letter-spacing: -0.018em;
+  letter-spacing: 0;
 }
 #dialogue i {
   position: absolute;
@@ -537,12 +557,31 @@ select {
 }
 .center #who {
   border: 0;
+  height: calc(112 * var(--game-unit));
+  align-items: center;
   justify-content: center;
   color: var(--gold);
 }
 .center #line {
-  font-size: 2.55cqw;
+  margin-top: calc(40 * var(--game-unit));
+  font-size: calc(115 * var(--game-unit));
   font-weight: 700;
+  line-height: 1.2;
+  max-height: none;
+  letter-spacing: calc(-1 * var(--game-unit));
+}
+.center #speaker {
+  font-size: calc(64 * var(--game-unit));
+  letter-spacing: 0;
+}
+.center[data-type='caption'] #line {
+  font-size: calc(64 * var(--game-unit));
+  font-weight: 400;
+  line-height: calc(92 / 64);
+  letter-spacing: 0;
+}
+.center[data-type='next'] #line {
+  font-size: calc(90 * var(--game-unit));
 }
 #location {
   position: absolute;
@@ -552,7 +591,8 @@ select {
   background: #102d4edb;
   box-shadow: inset 5px 0 var(--blue);
   padding: 1cqw 2cqw;
-  font-size: 1.55cqw;
+  font-size: calc(62 * var(--game-unit));
+  letter-spacing: calc(-1 * var(--game-unit));
 }
 #choices {
   position: absolute;
@@ -560,16 +600,21 @@ select {
   background: #0d1d3659;
   display: grid;
   place-content: center;
-  gap: 1.2cqw;
+  justify-items: center;
+  gap: 0.84cqw;
   z-index: 2;
 }
 #choices button {
   color: #243d53;
-  width: 59cqw;
-  min-height: 5cqw;
-  font-size: 1.62cqw;
+  width: 41.3cqw;
+  min-height: 3.5cqw;
+  font-size: calc(47.6 * var(--game-unit));
+  font-weight: 400;
+  line-height: calc(88 / 68);
+  letter-spacing: calc(-0.7 * var(--game-unit));
+  border-radius: 4.2px;
   box-shadow:
-    inset 0.48cqw 0 #53cff8,
+    inset 0.336cqw 0 #53cff8,
     var(--shade);
   transform: skew(-6deg);
 }

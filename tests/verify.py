@@ -18,6 +18,10 @@ episodes=read('library.json')
 ids={e['id'] for e in episodes}
 assert len(ids)==len(episodes)
 videos=read('video/index.json')
+if (assets/'fonts/story.css').is_file():
+    for name in ('NotoSans-Regular', 'NotoSans-Bold'):
+        require('fonts', name+'.ttf')
+        assert (assets/'fonts'/(name+'.ttf')).read_bytes()[:4] in (b'\x00\x01\x00\x00', b'OTTO', b'true')
 scenes=set()
 actors=set()
 lines=messages=0

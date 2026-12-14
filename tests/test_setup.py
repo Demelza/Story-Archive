@@ -18,6 +18,11 @@ spec.loader.exec_module(setup)
 
 
 class SetupTests(unittest.TestCase):
+    def test_fonts_only_requires_an_existing_library(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
+            with self.assertRaisesRegex(ValueError, 'existing imported story library'):
+                setup.main(['--fonts-only'])
+
     def resource(self, folder):
         resource = folder/'BlueArchive_Data/StreamingAssets/PUB/Resource'
         for file in ('Preload/TableBundles/ExcelDB.db','Catalog/MediaResources/MediaCatalog.bytes'):

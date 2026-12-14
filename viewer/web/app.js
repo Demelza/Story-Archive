@@ -7,6 +7,10 @@ const load = async (path) => {
 }
 const read = (key, fallback) => JSON.parse(localStorage.getItem('archive.' + key) ?? 'null') ?? fallback
 const save = (key, value) => localStorage.setItem('archive.' + key, JSON.stringify(value))
+const storyFonts = Promise.allSettled([
+  document.fonts.load('400 32px "Archive Story"'),
+  document.fonts.load('700 32px "Archive Story"'),
+])
 const prefs = read('prefs', {
   username: '',
   volume: 0.22,
@@ -765,7 +769,10 @@ async function render() {
   }
   const background = image('images/' + state.bg)
   const popup = state.popup ? image('images/' + state.popup) : null
-  await Promise.allSettled([...actors, background, ...(popup ? [popup] : [])].map((img) => img.decode()))
+  await Promise.allSettled([
+    storyFonts,
+    ...[...actors, background, ...(popup ? [popup] : [])].map((img) => img.decode()),
+  ])
   if (stamp !== frameId || !current || state.at !== view.at) return
   // Commit the prepared visuals, motion, audio and text in one browser frame.
   // Image rendering or LAN transfer latency can delay the beat, never its
@@ -800,6 +807,7 @@ async function render() {
   const centered =
     ['title', 'next'].includes(s.type) || (s.type === 'caption' && !state.bg.endsWith('.webp'))
   $('dialogue').classList.toggle('center', centered)
+  $('dialogue').dataset.type = s.type || ''
   const parts = centered && s.type !== 'caption' ? text.split(';') : [text]
   $('speaker').textContent = parts.length > 1 ? parts.shift() : display(s.name)
   $('club').textContent = display(s.club)
@@ -808,11 +816,13 @@ async function render() {
   line.style.fontSize = ''
   line.textContent = full
   if (!centered && !choices.length && text) {
-    const limit = $('stage').clientHeight * 0.18
-    let size = 1.88
-    while (line.scrollHeight > limit && size > 1) {
-      size -= 0.08
-      line.style.fontSize = size + 'cqw'
+    const style = getComputedStyle(line)
+    const limit = parseFloat(style.maxHeight)
+    const baseSize = parseFloat(style.fontSize)
+    let size = baseSize
+    while (line.scrollHeight > limit + 1 && size > baseSize * 0.55) {
+      size -= baseSize * 0.03
+      line.style.fontSize = (size / $('stage').clientWidth) * 100 + 'cqw'
     }
   }
   if (!centered && !choices.length && text && Number(prefs.speed) > 0 && !prefs.reduce) {

@@ -37,7 +37,7 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
 
     print(f'Importing from {source}\nTemporary files in {stage}', flush=True)
     try:
-        for script in ('extract.py', 'portraits.py'):
+        for script in ('extract.py', 'fonts.py', 'portraits.py'):
             run(python, project/'import'/script)
         run(node, project/'import/poses.mjs')
         for script in ('extras.py', 'videos.py', 'effects.py', 'memories.py'):
