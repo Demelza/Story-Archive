@@ -12,7 +12,7 @@ Linux:
 
 Windows:
 - Clone this repo: `git clone https://github.com/Demelza/Story-Archive.git & cd Story-Archive`
-- Run the installer from a command prompt: `install.bat "C:\path\to\BlueArchive"` (default Steam install folder is C:\/steam\steamapps\common\BlueArchive). This will extract the assets from your own game.
+- Run the installer from a command prompt: `install.bat "C:\path\to\BlueArchive"` (default Steam install folder is C:\steam\steamapps\common\BlueArchive). This will extract the assets from your own game.
 - Run the server from a command prompt: `run.bat`. The run.bat script accepts the following arguments: --lan (to run and share it over your local network), --no-browser (to skip opening a browser window automatically), and --port=NUMBER to use a port of your choice from the server.
 - Open your web browser and go to [127.0.0.1:48931](http://127.0.0.1:48931/). If running with the --lan argument, replace the local IP (127.0.0.1) with your server's IP on your local network (for example: 192.168.1.17).
 
