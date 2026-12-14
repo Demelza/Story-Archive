@@ -62,8 +62,13 @@
             <strong>MomoTalk</strong><span id="contact"></span
             ><button id="restartChat">↻ Restart</button>
           </div>
-          <div id="messages"></div>
-          <div id="reply"></div>
+          <div class="chat-tabs" role="tablist" aria-label="MomoTalk views">
+            <button id="showMessages" role="tab" aria-controls="messages">Messages</button>
+            <button id="showStories" role="tab" aria-controls="relationshipStories">Stories</button>
+          </div>
+          <div id="messages" role="tabpanel" aria-labelledby="showMessages"></div>
+          <div id="reply" aria-live="polite"></div>
+          <div id="relationshipStories" role="tabpanel" aria-labelledby="showStories" hidden></div>
         </article>
       </section>
     </main>

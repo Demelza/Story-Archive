@@ -173,6 +173,7 @@ nav .selected {
 #books,
 #episodes,
 #messages,
+#relationshipStories,
 #content {
   overflow: auto;
   scrollbar-color: #6484a788 transparent;
@@ -225,7 +226,8 @@ nav .selected {
 }
 .book small,
 #heading small,
-.ep small {
+.ep small,
+.story-entry small {
   display: block;
   color: #1498c5;
   font-size: 0.7em;
@@ -328,7 +330,8 @@ select {
 #episodes {
   padding: 2vh 4%;
 }
-.ep {
+.ep,
+.story-entry {
   display: flex;
   align-items: center;
   text-align: left;
@@ -340,7 +343,8 @@ select {
   font-size: clamp(14px, 1.2vw, 20px);
   letter-spacing: -0.025em;
 }
-.ep b {
+.ep b,
+.story-entry b {
   font-size: 1.3em;
   padding-right: 17px;
   border-right: 2px solid #d5e0e9;
@@ -348,16 +352,19 @@ select {
   font-style: italic;
   min-width: 3em;
 }
-.ep em {
+.ep em,
+.story-entry em {
   color: #1699c7;
   font-style: normal;
   margin-left: auto;
 }
-.ep small {
+.ep small,
+.story-entry small {
   margin: 0 0 3px;
   letter-spacing: 0;
 }
-.ep:hover {
+.ep:hover,
+.story-entry:hover {
   background: #fef9dd;
 }
 #reader {
@@ -652,6 +659,24 @@ dialog::backdrop {
 .pink button {
   font-size: 14px;
 }
+.chat-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e8ccd2;
+}
+.chat-tabs button {
+  flex: 1;
+  background: #fff;
+}
+.chat-tabs .selected {
+  background: #f08d9f;
+  color: #fff;
+}
+#relationshipStories {
+  flex: 1;
+  padding: 18px;
+}
 #messages {
   flex: 1;
   background: #fff;
@@ -779,7 +804,8 @@ dialog::backdrop {
   .pink {
     font-size: 14px;
   }
-  .ep {
+  .ep,
+  .story-entry {
     padding: 10px;
     gap: 9px;
   }

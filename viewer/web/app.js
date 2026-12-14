@@ -62,7 +62,6 @@ const categories = [
   'Events',
   'Group Stories',
   'Mini Stories',
-  'Relationships',
   'MomoTalk',
   'Extras',
   'Custom',
@@ -73,8 +72,13 @@ let episodes = [],
   selection = read('shelf', { category: 'Main Story', book: '1. Foreclosure Task Force' }),
   list = []
 if (selection.category === 'Special Operations') selection.category = 'Main Story'
+if (selection.category === 'Relationships') selection.category = 'MomoTalk'
+const isChat = (ep) => ep?.kind === 'chat' || (ep?.id.startsWith('t') && !ep.groups.length)
+const isRelationship = (ep) => ep?.kind === 'relationship' || ep?.id.startsWith('r')
 let current,
   thread,
+  storyOrigin,
+  chatView = 'messages',
   request = 0,
   steps = [],
   history = [],
@@ -134,16 +138,23 @@ function updateResume() {
   $('resume').hidden = !last
   if (last) {
     $('resume').title = last.title
-    $('resume').onclick = () => {
-      select(last)
-      if (last.category !== 'MomoTalk') openStory(last, true)
+    $('resume').onclick = async () => {
+      const origin = read(last.id, null)?.origin
+      if (isRelationship(last) && isChat(byId.get(origin?.id))) {
+        const conversation = byId.get(origin.id)
+        await select({
+          ...conversation,
+          chapter: origin.view === 'stories' ? 'Relationship Stories' : 'Messages',
+        })
+      } else await select(last)
+      if (!isChat(last)) await openStory(last, true)
     }
   }
 }
 function select(ep) {
   $('query').value = ''
   selection = { category: ep.category, book: ep.book, chapter: ep.chapter }
-  renderLibrary(true)
+  return renderLibrary(true)
 }
 const art = {
   '1.': ['bg_abydoscouncilroom', 'shiroko'],
@@ -155,7 +166,7 @@ const art = {
   'Final:': ['bg_view_schale_erode', 'shiroko'],
   Prologue: ['bg_aronaroom', 'arona'],
 }
-function renderLibrary(scroll = false) {
+async function renderLibrary(scroll = false) {
   const q = $('query').value.toLowerCase().trim()
   const cat = selection.category
   $('tabs').replaceChildren(
@@ -184,6 +195,7 @@ function renderLibrary(scroll = false) {
   side.replaceChildren()
   if (!key) {
     ++request
+    thread = null
     side.textContent = !q && cat === 'Custom' ? 'No custom stories yet.' : 'No matching stories.'
     $('details').hidden = $('chat').hidden = true
     return
@@ -193,11 +205,13 @@ function renderLibrary(scroll = false) {
   selection.category = first.category
   selection.book = first.book
   const chapters = distinct(group.map((e) => e.chapter))
-  if (!chapters.includes(selection.chapter)) selection.chapter = chapters[0]
+  if (first.category === 'MomoTalk') {
+    if (!['Messages', 'Relationship Stories'].includes(selection.chapter)) selection.chapter = 'Messages'
+  } else if (!chapters.includes(selection.chapter)) selection.chapter = chapters[0]
   if (!q) save('shelf', selection)
   for (const [id, items] of shelves) {
     const e = items[0],
-      student = ['MomoTalk', 'Relationships'].includes(e.category)
+      student = e.category === 'MomoTalk'
     const b = button(
       '',
       () => {
@@ -222,8 +236,13 @@ function renderLibrary(scroll = false) {
   $('details').hidden = chat
   $('chat').hidden = !chat
   if (chat) {
-    openChat(first)
-    return
+    const conversation = episodes.find((e) => isChat(e) && e.book === first.book)
+    const stories = episodes.filter((e) => isRelationship(e) && e.book === first.book)
+    const mode =
+      selection.chapter === 'Relationship Stories' || (q && group.every((e) => !isChat(e)))
+        ? 'stories'
+        : 'messages'
+    return openChat(conversation || first, stories, mode, q ? new Set(group.map((e) => e.id)) : null)
   }
   thread = null
   $('book').textContent = first.book
@@ -283,22 +302,34 @@ function start(ep) {
 }
 
 // Follow the message group links. Only messages with condition 3 are replies.
-async function openChat(ep) {
+async function openChat(ep, stories, mode = 'messages', matches = null) {
   const ticket = ++request
-  const messages = await load('scenes/' + ep.id)
+  thread = isChat(ep) ? ep : null
+  chatView = mode
+  $('contact').textContent = ep.book
+  $('chat').setAttribute('aria-busy', 'true')
+  $('messages').textContent = 'Loading conversation…'
+  $('reply').replaceChildren()
+  $('relationshipStories').replaceChildren()
+  $('showMessages').disabled = $('showStories').disabled = $('restartChat').disabled = true
+  let messages
+  try {
+    messages = isChat(ep) ? await load('scenes/' + ep.id) : []
+  } finally {
+    if (ticket === request) $('chat').setAttribute('aria-busy', 'false')
+  }
   if (ticket !== request) return
   const groups = Map.groupBy(messages, (m) => m.group)
-  thread = ep
-  $('contact').textContent = ep.book
   const chat = $('messages')
   let answers = read(ep.id, [])
   const draw = () => {
     chat.replaceChildren()
     $('reply').replaceChildren()
     const seen = new Set()
-    let id = messages[0].group,
-      i = 0
-    while (id && !seen.has(id) && groups.has(id)) {
+    let id = messages[0]?.group,
+      i = 0,
+      pending = false
+    conversation: while (id && !seen.has(id) && groups.has(id)) {
       seen.add(id)
       const block = groups.get(id),
         reply = block[0].reply
@@ -306,7 +337,7 @@ async function openChat(ep) {
         block.forEach((m, index) =>
           $('reply').append(
             button(display(m.text) || 'Reply', () => {
-              answers.push(index)
+              answers[i] = index
               save(ep.id, answers)
               save('last', ep.id)
               updateResume()
@@ -327,19 +358,76 @@ async function openChat(ep) {
         row.append(body)
         chat.append(row)
         const story = byId.get('r' + m.story)
-        if (story) chat.append(button('♡  ' + story.title + '   ▶', () => start(story), 'invite'))
+        if (story) {
+          const progress = read(story.id, null)
+          const invitation = button(
+            (progress?.done ? '✓  ' : '♡  ') + story.title + (progress?.done ? '   Replay' : '   ▶'),
+            () => start(story),
+            'invite',
+          )
+          invitation.dataset.storyId = story.id
+          chat.append(invitation)
+          if (!progress?.done) {
+            pending = true
+            break conversation
+          }
+        }
       }
       id = show.at(-1).next
     }
-    if (!$('reply').childElementCount) $('reply').textContent = 'End of conversation'
+    if (!$('reply').childElementCount)
+      $('reply').textContent = pending
+        ? 'Read the relationship story to continue.'
+        : 'End of conversation'
     chat.scrollTop = chat.scrollHeight
   }
+  const foundStories = matches && stories.some((story) => matches.has(story.id))
+  $('relationshipStories').replaceChildren(
+    ...stories
+      .filter((story) => !foundStories || matches.has(story.id))
+      .map((story, i) => {
+        const progress = read(story.id, null)
+        const entry = button('', () => start(story), 'story-entry')
+        entry.dataset.storyId = story.id
+        const title = element('span', story.title)
+        if (progress?.at > 0 && !progress.done) title.prepend(element('small', 'IN PROGRESS'))
+        entry.append(
+          element('b', String(i + 1).padStart(2, '0')),
+          title,
+          element('em', progress?.done ? '✓' : '▶'),
+        )
+        return entry
+      }),
+  )
+  if (!stories.length) $('relationshipStories').textContent = 'No relationship stories available.'
+  const showView = (view) => {
+    chatView = view
+    const reading = view === 'messages'
+    $('messages').hidden = $('reply').hidden = !reading
+    $('relationshipStories').hidden = reading
+    $('restartChat').hidden = !reading
+    for (const [id, active] of [
+      ['showMessages', reading],
+      ['showStories', !reading],
+    ]) {
+      $(id).classList.toggle('selected', active)
+      $(id).setAttribute('aria-selected', String(active))
+    }
+    selection.chapter = reading ? 'Messages' : 'Relationship Stories'
+    if (!$('query').value.trim()) save('shelf', selection)
+  }
+  $('showStories').textContent = 'Stories (' + stories.length + ')'
+  $('showMessages').disabled = !isChat(ep)
+  $('showStories').disabled = $('restartChat').disabled = false
+  $('showMessages').onclick = () => showView('messages')
+  $('showStories').onclick = () => showView('stories')
   $('restartChat').onclick = () => {
     answers = []
     save(ep.id, answers)
     draw()
   }
   draw()
+  showView(isChat(ep) ? mode : 'stories')
 }
 
 // Apply commands up to a visible beat. Capture the stage at each stop for back/log.
@@ -437,10 +525,17 @@ function options(text) {
   }))
 }
 function snapshot(done = false) {
-  save(current.id, { at: state.at, done, answers: history.filter((x) => x.answer).map((x) => x.answer) })
+  save(current.id, {
+    at: state.at,
+    done: done || !!read(current.id, null)?.done,
+    answers: history.filter((x) => x.answer).map((x) => x.answer),
+    origin: storyOrigin,
+  })
   save('last', current.id)
 }
 async function openStory(ep, resume = false) {
+  const origin =
+    isRelationship(ep) && thread?.book === ep.book ? { id: thread.id, view: chatView } : null
   $('modal').close()
   stopPreloading()
   stopMedia()
@@ -458,6 +553,8 @@ async function openStory(ep, resume = false) {
   if (ticket !== request) return
   steps = parts.flatMap((s) => [{ reset: true }, ...s])
   current = ep
+  storyOrigin = origin
+  $('exit').textContent = origin ? '‹ MomoTalk' : '‹ Library'
   auto = false
   $('auto').classList.remove('on')
   $('reader').hidden = false
@@ -757,23 +854,33 @@ function seek(index) {
   render()
   state.place = ''
 }
-function exit() {
+async function exit() {
+  const origin = storyOrigin
+  const completed = current && read(current.id, null)?.done
   stopMedia()
   stopPreloading()
   music('')
   current = null
+  storyOrigin = null
   ++frameId
   ++request
   presentationReady()
   $('reader').hidden = true
   $('library').hidden = false
   $('modal').close()
-  updateResume()
-  if (!thread) {
-    const pos = $('episodes').scrollTop
-    renderLibrary()
-    $('episodes').scrollTop = pos
+  if (origin && byId.has(origin.id)) {
+    if (completed) save('last', origin.id)
+    const conversation = byId.get(origin.id)
+    selection = {
+      category: 'MomoTalk',
+      book: conversation.book,
+      chapter: origin.view === 'stories' ? 'Relationship Stories' : 'Messages',
+    }
   }
+  updateResume()
+  const pos = $('episodes').scrollTop
+  await renderLibrary()
+  $('episodes').scrollTop = pos
 }
 function finish() {
   stopMedia()
@@ -782,14 +889,18 @@ function finish() {
   presentationReady()
   music('')
   snapshot(true)
+  if (storyOrigin) {
+    exit()
+    return
+  }
   const area = modal('Episode complete')
   const following = list[list.indexOf(current) + 1]
   area.append(element('p', current.title))
-  if (!thread && following && list.includes(current))
+  if (following && list.includes(current))
     area.append(button('Next  ›  ' + following.title, () => openStory(following), 'gold'))
   area.append(
     button('Replay', () => openStory(current)),
-    button(thread ? 'Return to MomoTalk' : 'Back to library', exit),
+    button('Back to library', exit),
   )
 }
 $('film').onended = next
@@ -838,9 +949,13 @@ $('modal').oncancel = (e) => {
 }
 settings()
 Promise.all([load('library'), load('video/index')]).then(([data, films]) => {
-  episodes = data
+  episodes = data.map((ep) => ({
+    ...ep,
+    category: ep.category === 'Relationships' ? 'MomoTalk' : ep.category,
+    kind: ep.kind || (isChat(ep) ? 'chat' : isRelationship(ep) ? 'relationship' : undefined),
+  }))
   videos = films
-  byId = new Map(data.map((e) => [e.id, e]))
+  byId = new Map(episodes.map((e) => [e.id, e]))
   renderLibrary(true)
   updateResume()
 })

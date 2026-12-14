@@ -67,7 +67,7 @@ async function smoke() {
     await page.click('#exit')
     await page.selectOption('#chapter', { index: 2 })
     assert.equal(await page.locator('.ep').count(), 43)
-    for (const category of ['Events', 'Mini Stories', 'Group Stories', 'Relationships']) {
+    for (const category of ['Events', 'Mini Stories', 'Group Stories']) {
       await page.locator('#tabs').getByText(category, { exact: true }).click()
       await page.locator('.ep').first().click()
       await page.waitForSelector('#reader')

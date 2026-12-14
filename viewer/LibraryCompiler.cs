@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using static FlatRow;
 
 sealed record Episode(string Id, string Category, string Book, string Chapter, string Title,
-    long[] Groups, string Art, string Icon = "");
+    long[] Groups, string Art, string Icon = "", string? Kind = null);
 sealed record Actor(string Name, string Club, string Model);
 sealed record Cue(int Slot, string Model, string Face, string Action);
 sealed class Step
@@ -165,12 +165,12 @@ sealed class LibraryCompiler
             Write($"{Scenes}/{id}.json", steps);
         }
     }
-    void Add(string id, string category, string book, string chapter, string title, IEnumerable<long> groups, string art = "", string icon = "")
+    void Add(string id, string category, string book, string chapter, string title, IEnumerable<long> groups, string art = "", string icon = "", string? kind = null)
     {
         long[] actual = groups.Where(available.Contains).Distinct().ToArray();
         if (actual.Length == 0) return;
         linked.UnionWith(actual);
-        library.Add(new(id, category, Clean(book), Clean(chapter), Clean(Pick(title, titles.GetValueOrDefault(actual[0]), $"Scene {actual[0]}")), actual, art, icon));
+        library.Add(new(id, category, Clean(book), Clean(chapter), Clean(Pick(title, titles.GetValueOrDefault(actual[0]), $"Scene {actual[0]}")), actual, art, icon, kind));
     }
     void Modes()
     {
@@ -230,8 +230,8 @@ sealed class LibraryCompiler
         foreach (var r in Rows("AcademyFavorSchedule").OrderBy(r => Name(r.Id(2))).ThenBy(r => r.Id(4)))
         {
             int student = r.Id(2);
-            Add("r" + r.Id(1), "Relationships", Name(student), "Relationship Stories", local.GetValueOrDefault(r.Id(6), ""),
-                [r.Group(9)], icon: Icon(student));
+            Add("r" + r.Id(1), "MomoTalk", Name(student), "Relationship Stories", local.GetValueOrDefault(r.Id(6), ""),
+                [r.Group(9)], icon: Icon(student), kind: "relationship");
         }
         foreach (var chat in Rows("AcademyMessanger").GroupBy(r => r.Id(3)).OrderBy(g => Name(g.Key)))
         {
@@ -247,7 +247,7 @@ sealed class LibraryCompiler
             }).ToArray();
             var id = "t" + chat.Key;
             Write($"{Scenes}/{id}.json", messages);
-            library.Add(new(id, "MomoTalk", Name(chat.Key), "Messages", Name(chat.Key), [], "", Icon(chat.Key)));
+            library.Add(new(id, "MomoTalk", Name(chat.Key), "Messages", Name(chat.Key), [], "", Icon(chat.Key), "chat"));
         }
     }
     public void Compile()

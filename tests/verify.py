@@ -24,7 +24,7 @@ lines=messages=0
 for e in episodes:
     for key in ('icon','art'):
         require('covers',e[key])
-    if e['category']=='MomoTalk':
+    if e.get('kind')=='chat' or (e['id'].startswith('t') and not e['groups']):
         rows=read('scenes/'+e['id']+'.json')
         messages+=len(rows)
         links={}
