@@ -1,4 +1,4 @@
-"""Decode temporary texture sheets for the stills used in relationship scenes."""
+"""Decode Spine lobbies for playback and their fallback stills."""
 from portraits import root, UnityPy, Path, os, ProcessPoolExecutor
 import struct
 from extract import load_bundle
@@ -9,6 +9,8 @@ def extract(path):
         d=obj.read()
         name=Path(d.m_Name.lower()).name
         if obj.type.name=='TextAsset' and name.endswith(('.atlas','.skel')):
+            # CH9996's atlas uses the original texture prefix CH0996.
+            if name=='ch0996_home.atlas': name='ch9996_home.atlas'
             (out/name).write_bytes(d.m_Script.encode('utf-8','surrogateescape'))
         if obj.type.name=='Texture2D':
             img=d.image.convert('RGBA')

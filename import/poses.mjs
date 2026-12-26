@@ -8,6 +8,24 @@ function convert(name) {
   const atlas = new S.TextureAtlas(fs.readFileSync(dir + name + '.atlas', 'utf8'))
   const loader = new S.SkeletonBinary(new S.AtlasAttachmentLoader(atlas))
   const data = loader.readSkeletonData(new Uint8Array(fs.readFileSync(dir + name + '.skel')))
+  if (memory && /_(home|scene|bg)$/.test(name)) {
+    // Include textures used only during the intro or a spoken line.
+    const pages = atlas.pages.map((p) => p.name.replace(/\.png$/i, '').toLowerCase())
+    const animations = data.animations.map((a) => a.name)
+    const speech = {}
+    for (const animation of data.animations) {
+      const clips = new Map()
+      for (const timeline of animation.timelines) {
+        for (const event of timeline.events ?? []) {
+          const key = (event.stringValue || event.data.name).replace(/^sound\//i, '').toLowerCase()
+          if (key.includes('memoriallobby')) clips.set(key, event.time)
+        }
+      }
+      if (clips.size) speech[animation.name] = [...clips].map(([key, time]) => ({ key, time }))
+    }
+    fs.writeFileSync(dir + name + '.rig', JSON.stringify({ pages, animations, speech }))
+    if (name.endsWith('_scene')) return
+  }
   const layers = [],
     poses = {},
     seen = new Map()
@@ -66,7 +84,7 @@ function convert(name) {
 }
 let ok = 0
 for (const f of fs.readdirSync(dir).filter((p) => p.endsWith('.skel'))) {
-  if (memory && !/^(?:sc[0-9_]+|.*_(home|bg))\.skel$/.test(f)) continue
+  if (memory && !/^(?:sc[0-9_]+|.*_(home|bg|scene))\.skel$/.test(f)) continue
   if (!memory && f.endsWith('_home.skel')) continue
   try {
     convert(f.slice(0, -5))

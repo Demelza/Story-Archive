@@ -22,6 +22,14 @@ Please note that the Windows build is currently untested as I don't have a Windo
 
 If you already have installed Story Archive and would like to update it without installing the game assets again, you can run the command `./install.sh --skip-import` (Linux) or `install.bat --skip-import` (Windows) after pulling an updated version of the repo. Note that to update after new stories are added to the game, you will have to import assets again.
 
+To refresh the stories and enable animated Memorial Lobbies on an older installation, stop the viewer and run the full installer again with the updated game folder. Allow about 20 GiB of free space during import. The installer verifies the new library and keeps the previous one in `.backups/`.
+
+## Memorial Lobbies
+
+Open a relationship story from a MomoTalk invitation or the student's **Relationship Stories** list. When the story reaches a Memorial Lobby, the viewer plays the imported animation and uses the selected voice language where available. Advance through the captions as usual or enable **Auto**.
+
+The animations run locally in the browser using WebGL. **Reduced motion**, browsers without WebGL, and older libraries use the still images. The installer includes the Spine runtime and its license in the local application folder.
+
 ## Copyright
 
 This repo does not host or redistribute any of the game files. It allows anyone to provide a copy of their own game files and read the story of Blue Archive offline. All trademarks belong to their respective owners, and the author of this repo does not mean to infringe on copyright or intellectual property.

@@ -129,6 +129,7 @@ for (let b of document.querySelectorAll('.settings'))
         save('prefs', prefs)
         settings()
         if (key === 'language') voice.pause()
+        if (key === 'reduce' && current && state.lobby) render()
       }
     }
     $('full').onclick = () =>
@@ -440,6 +441,7 @@ const initial = () => ({
   cast: {},
   branch: 0,
   bg: 'bg_black.jpg',
+  lobby: null,
   music: '',
   popup: '',
   place: '',
@@ -490,6 +492,7 @@ function advance(choice, quiet = false) {
     const s = steps[state.at]
     if (s.reset) {
       state.cast = {}
+      state.lobby = null
       state.branch = 0
       state.place = ''
       continue
@@ -499,6 +502,10 @@ function advance(choice, quiet = false) {
       changed = state.bg !== s.bg
       state.bg = s.bg
       state.place = ''
+      state.lobby =
+        s.lobbyAnimation && isRelationship(current)
+          ? lobby.cue(steps, state.at, state.branch)
+          : null
     }
     if (s.music !== undefined) state.music = s.music
     if (s.sound) state.effect = s.sound
@@ -513,6 +520,7 @@ function advance(choice, quiet = false) {
       videos[s.video] ||
       (s.wait >= 750 && changed && state.bg !== 'bg_black.jpg' && !Object.keys(state.cast).length)
     ) {
+      if (state.lobby && s.type === 'caption') state.lobby.caption++
       history.push(structuredClone(state))
       if (!quiet) render()
       state.place = ''
@@ -538,6 +546,7 @@ function snapshot(done = false) {
   save('last', current.id)
 }
 async function openStory(ep, resume = false) {
+  lobby.close()
   const origin =
     isRelationship(ep) && thread?.book === ep.book ? { id: thread.id, view: chatView } : null
   $('modal').close()
@@ -584,6 +593,7 @@ function stopTimer() {
   clearTimeout(timer)
 }
 function stopMedia() {
+  lobby.pause()
   stopTimer()
   clearInterval(typing)
   typing = null
@@ -614,13 +624,13 @@ function schedule() {
   if (!s.text || auto) {
     timer = setTimeout(
       () => {
-        if (voice.paused || voice.ended) next()
+        if (voice.paused || voice.ended || lobby.continues) next()
         else
           voice.onended = () => {
-            if (auto && !$('modal').open) next()
+            if ((!s.text || auto) && !$('modal').open) next()
           }
       },
-      !s.text ? Math.min(s.wait, 2000) : Math.max(1450, display(s.text).length * 27),
+      lobby.delay ?? (!s.text ? Math.min(s.wait, 2000) : Math.max(1450, display(s.text).length * 27)),
     )
   }
 }
@@ -682,6 +692,8 @@ function upcomingAssets() {
     if (step.bg) {
       changed = preview.bg !== step.bg
       preview.bg = step.bg
+      if (step.lobbyAnimation && isRelationship(current) && !state.lobby && !prefs.reduce)
+        lobby.prepare(step.bg.slice(0, -5))
     }
     if (step.popup) preview.popup = step.popup
     for (const command of step.cues || []) cue(command, preview)
@@ -769,8 +781,10 @@ async function render() {
   }
   const background = image('images/' + state.bg)
   const popup = state.popup ? image('images/' + state.popup) : null
+  const animation = state.lobby && !prefs.reduce ? lobby.prepare(state.lobby.model) : null
   await Promise.allSettled([
     storyFonts,
+    animation,
     ...[...actors, background, ...(popup ? [popup] : [])].map((img) => img.decode()),
   ])
   if (stamp !== frameId || !current || state.at !== view.at) return
@@ -783,6 +797,8 @@ async function render() {
   $('back').disabled = history.length < 2
   $('progress').value = (state.at + 1) / steps.length
   $('background').style.backgroundImage = 'url("' + background.src + '")'
+  if (animation) lobby.show(state.lobby, s)
+  else if (lobby.active || prefs.reduce) lobby.close()
   $('popup').hidden = !state.popup
   if (state.popup) $('popup').src = '/images/' + state.popup
   $('location').hidden = !view.place
@@ -865,6 +881,7 @@ function seek(index) {
   state.place = ''
 }
 async function exit() {
+  lobby.close()
   const origin = storyOrigin
   const completed = current && read(current.id, null)?.done
   stopMedia()
@@ -893,6 +910,7 @@ async function exit() {
   $('episodes').scrollTop = pos
 }
 function finish() {
+  lobby.close()
   stopMedia()
   stopPreloading()
   ++frameId

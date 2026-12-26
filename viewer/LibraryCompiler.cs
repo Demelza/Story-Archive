@@ -11,6 +11,7 @@ sealed class Step
 {
     public int Branch { get; set; }
     public string? Bg { get; set; }
+    public string? LobbyAnimation { get; set; }
     public string? Music { get; set; }
     public string? Popup { get; set; }
     public string? Sound { get; set; }
@@ -35,6 +36,7 @@ sealed class LibraryCompiler
     readonly Dictionary<int, Actor> actors = [];
     readonly Dictionary<long, string> titles = [];
     readonly Dictionary<int, string> backgrounds = [];
+    readonly Dictionary<int, string> lobbyAnimations = [];
     readonly Dictionary<int, string> music = [];
     readonly HashSet<long> available = [], linked = [];
     readonly List<Episode> library = [];
@@ -68,6 +70,8 @@ sealed class LibraryCompiler
             {
                 var name = Regex.Replace(key[13..], @"_(gl|teen)$", "");
                 image = Asset("images", name + "_home", "webp");
+                if (image != "" && files.Contains($"lobbies/{name}_home.skel"))
+                    lobbyAnimations[r.Id(1)] = Pick(r.Text(6), "Idle_01");
             }
             else if (key.StartsWith("spinebg_sc"))
             {
@@ -93,6 +97,7 @@ sealed class LibraryCompiler
             if (sound != "") step.Sound = sound;
         }
         if (row.Id(6) != 0) step.Bg = backgrounds.GetValueOrDefault(row.Id(6));
+        step.LobbyAnimation = lobbyAnimations.GetValueOrDefault(row.Id(6));
         if (row.Id(3) != 0) step.Music = music.GetValueOrDefault(row.Id(3), "");
         if (row.Text(8) != "") step.Popup = Asset("images", Leaf(row.Text(8)), "png");
         var voice = unchecked((uint)row.Id(14)).ToString();

@@ -195,6 +195,8 @@ def main(argv=None):
     run([node, npm, 'ci', '--prefix', ROOT/'import', '--no-audit', '--no-fund'])
     staged = Path(tempfile.mkdtemp(dir=ROOT, prefix='.publish-'))
     run([dotnet, 'publish', ROOT/'viewer', '-c', 'Release', '--no-self-contained', '-o', staged])
+    if not (staged/'web/spine.js').is_file() or not (staged/'Spine-LICENSE.txt').is_file():
+        raise RuntimeError('The build did not include the Spine WebGL runtime and its license.')
     native = next(staged.glob(f'runtimes/{RID}/native/*webp.*'), None)
     if native is None:
         raise RuntimeError('The build did not include the native WebP runtime.')

@@ -14,9 +14,13 @@ def voices():
                 off=struct.unpack_from('<H',row,vt+30)[0]
                 if off: wanted.add(struct.unpack_from('<I',row,p+off)[0])
     groups=defaultdict(list)
+    lobby_voices=defaultdict(dict)
     for path,bucket,kind in catalog():
         if kind==1 and 'VOC_' in str(path):
-            groups[bucket,path.parent].append((path,xxhash.xxh32(path.stem.encode()).intdigest()))
+            key=xxhash.xxh32(path.stem.encode()).intdigest()
+            if 'memoriallobby' in path.stem.lower():
+                wanted.add(key)
+            groups[bucket,path.parent].append((path,key))
     for lang in ['kr','jp']:
         dest=out/lang
         dest.mkdir(exist_ok=True)
@@ -28,10 +32,15 @@ def voices():
             i=53
             for file,key in entries:
                 j=end(b,i)
-                if key in wanted: (dest/f'{key}.ogg').write_bytes(b[i:j])
+                if key in wanted:
+                    (dest/f'{key}.ogg').write_bytes(b[i:j])
+                    if 'memoriallobby' in file.stem.lower():
+                        lobby_voices[file.stem.lower()][lang]=f'{lang}/{key}.ogg'
                 i=j
             if len(b)-i!=int.from_bytes(b[-4:],'little')+4: raise ValueError(path)
         print(lang,len(list(dest.iterdir())),flush=True)
+    (out/'lobbies').mkdir(exist_ok=True)
+    (out/'lobbies/voices.json').write_text(json.dumps(lobby_voices))
 
 def covers():
     dest=out/'covers'

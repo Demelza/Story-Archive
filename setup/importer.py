@@ -23,8 +23,8 @@ def locate_resource(game):
 
 def import_assets(project, source, python, node, dotnet, table_key=None):
     source = locate_resource(source)
-    if shutil.disk_usage(project).free < 17*1024**3:
-        print('Import uses about 17 GiB for assets and temporary textures. Available space may be insufficient.', flush=True)
+    if shutil.disk_usage(project).free < 20*1024**3:
+        print('Allow about 20 GiB for assets and temporary textures. Available space may be insufficient.', flush=True)
     stage = Path(tempfile.mkdtemp(dir=project, prefix='.import-'))
     env = dict(os.environ, BA_RESOURCE_ROOT=str(source), PYTHONUNBUFFERED='1')
     if table_key:
@@ -43,6 +43,7 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         for script in ('extras.py', 'videos.py', 'effects.py', 'memories.py'):
             run(python, project/'import'/script)
         run(node, project/'import/poses.mjs', '--memories')
+        run(python, project/'import/lobbies.py')
         run(dotnet, project/'app/StoryViewer.dll', '--memories')
         run(dotnet, project/'app/StoryViewer.dll', '--compile')
         run(python, project/'tests/verify.py')

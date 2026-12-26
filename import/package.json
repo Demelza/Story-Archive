@@ -1,5 +1,6 @@
 {
   "dependencies": {
-    "@esotericsoftware/spine-core": "4.2"
+    "@esotericsoftware/spine-core": "4.2",
+    "@esotericsoftware/spine-webgl": "4.2.120"
   }
 }

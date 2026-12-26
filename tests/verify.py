@@ -1,5 +1,5 @@
 """Verify every reference using only the offline library, without the game."""
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import sys
@@ -24,6 +24,7 @@ if (assets/'fonts/story.css').is_file():
         assert (assets/'fonts'/(name+'.ttf')).read_bytes()[:4] in (b'\x00\x01\x00\x00', b'OTTO', b'true')
 scenes=set()
 actors=set()
+lobbies=defaultdict(set)
 lines=messages=0
 for e in episodes:
     for key in ('icon','art'):
@@ -54,6 +55,8 @@ for group in scenes:
     assert any((s.get('text') or s.get('video')) and not s.get('branch') for s in rows),group
     for s in rows:
         lines+=bool(s.get('text'))
+        if s.get('lobbyAnimation'):
+            lobbies[Path(s['bg']).stem].add(s['lobbyAnimation'])
         for key,folder in [('bg','images'),('popup','images'),('music','music'),('sound','effects'),
                            ('korean',''),('japanese','')]:
             require(folder,s.get(key))
@@ -63,6 +66,23 @@ for group in scenes:
         for cue in s.get('cues',[]):
             if cue['model']:
                 actors.add(cue['model'])
+for model,animations in lobbies.items():
+    lobby=read(f'lobbies/{model}.json')
+    assert model in lobby['rigs'],model
+    available=set(lobby['rigs'][model]['animations'])
+    if 'Idle' in available:
+        available.add('Idle_01')
+    assert animations <= available, (model, animations-available)
+    for rig,info in lobby['rigs'].items():
+        require('lobbies',rig+'.skel')
+        require('lobbies',rig+'.atlas')
+        for page in info['pages']:
+            require('lobbies',page+'.webp')
+        for clips in info['speech'].values():
+            assert all(c['key'] in lobby['voices'] for c in clips),rig
+    for clip in lobby['voices'].values():
+        for path in clip.values():
+            require('',path)
 for model in actors:
     data=read('cast/'+model+'.json')
     assert 'default' in data['poses']
@@ -71,4 +91,4 @@ for model in actors:
         assert len(layer['uv'])==len(layer['xy'])
         assert all(0<=2*i<len(layer['xy']) for i in layer['triangles'])
 print(Counter(e['category'] for e in episodes))
-print(f'Checked {len(scenes)} scenes, {lines} text entries, {messages} messages and {len(actors)} character models.')
+print(f'Checked {len(scenes)} scenes, {lines} text entries, {messages} messages, {len(actors)} character models and {len(lobbies)} Memorial Lobbies.')

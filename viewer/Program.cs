@@ -142,6 +142,7 @@ async Task Serve(HttpContext ctx)
             if (!File.Exists(file)) return;
         }
         else if (Regex.IsMatch(path, @"^/fonts/[a-zA-Z0-9_-]+\.ttf$")) file = Path.Join(assets, path);
+        else if (Regex.IsMatch(path, @"^/lobbies/[a-z0-9_-]+\.(?:json|atlas|skel|webp)$")) file = Path.Join(assets, path);
         else if (Regex.IsMatch(path, @"^/(?:index\.html|style\.css|[a-z]+\.js)$")) file = Path.Join(web, path);
         else if (Regex.IsMatch(path, @"^/(?:library\.json|(?:scenes|images|music|effects|kr|jp|covers|video)/[^/]+\.(?:json|webp|jpg|png|ogg|wav|mp4))$"))
         {
@@ -163,6 +164,8 @@ async Task Serve(HttpContext ctx)
             ".ogg" => "audio/ogg",
             ".mp4" => "video/mp4",
             ".ttf" => "font/ttf",
+            ".atlas" => "text/plain; charset=utf-8",
+            ".skel" => "application/octet-stream",
             _ => "application/json"
         };
         await using var stream = File.OpenRead(file);
