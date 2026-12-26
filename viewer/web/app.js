@@ -1707,6 +1707,7 @@ async function exit() {
   current = null
   storyOrigin = null
   window.live?.hide()
+  zoom = 1 // The MemoLobbies tab draws with it too.
   calm()
   ++frameId
   ++request
