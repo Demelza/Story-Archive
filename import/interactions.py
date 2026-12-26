@@ -46,6 +46,10 @@ def read_zones(path):
                 # Unity stores the drag limits in units of 100 Spine pixels.
                 zone['limits'] = [round(data[key][axis] * 100, 3)
                                   for key in ('MinLocalPos', 'MaxLocalPos') for axis in ('x', 'y')]
+                for key, field in (('dragSpeed', 'FollowDragSpeed01'),
+                                   ('releaseSpeed', 'FollowReleaseSpeed01')):
+                    if field in data and 0 < data[field] <= 1:
+                        zone[key] = round(data[field], 5)
         zones.append(zone)
     return names, zones
 

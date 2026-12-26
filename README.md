@@ -24,6 +24,8 @@ If you already have installed Story Archive and would like to update it without 
 
 To refresh the stories and enable animated Memorial Lobbies on an older installation, stop the viewer and run the full installer again with the updated game folder. Allow about 20 GiB of free space during import. The installer verifies the new library and keeps the previous one in `.backups/`.
 
+To refresh MemoLobbies touch controls for an existing animated library, run `./install.sh --interactions-only "/path/to/BlueArchive"` on Linux or `install.bat --interactions-only "C:\path\to\BlueArchive"` on Windows. This imports each student's drag and release speeds. Older libraries use default speeds until refreshed.
+
 To add battle interludes to an existing library from the same game version, run `./install.sh --battles-only "/path/to/BlueArchive"` on Linux or `install.bat --battles-only "C:\path\to\BlueArchive"` on Windows. Full installs include them automatically. Battles advance on their own. Click or press Space to reveal the outcome early, then again to continue. Music and sound effects use the reader's volume settings.
 
 ## Copyright

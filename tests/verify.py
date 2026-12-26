@@ -82,6 +82,9 @@ if (assets/'lobbies/index.json').is_file():
             assert box['w'] > 0 and box['h'] > 0,(memo['model'],box)
             if box.get('bone'):
                 assert len(box['limits'])==4,box
+                for field in ('dragSpeed', 'releaseSpeed'):
+                    if field in box:
+                        assert 0 < box[field] <= 1,box
 for model,animations in lobbies.items():
     lobby=read(f'lobbies/{model}.json')
     assert model in lobby['rigs'],model

@@ -83,6 +83,7 @@ function memoControls(info, item, skeleton) {
   const special = info.zones.filter((z) => /^(Touch|Pinch|HandFollow)/.test(z.kind))
   const body = info.zones.find((z) => z.kind === 'BodyTouch')
   const timers = []
+  const following = new Map()
   let pointer, hold, action, talkIndex = 0
 
   function point(event) {
@@ -123,11 +124,12 @@ function memoControls(info, item, skeleton) {
     return [find(prefix + '_M') || find(prefix), find(prefix + '_A')].filter(Boolean)
   }
 
-  function start(name, zone) {
+  function start(name, zone, gestureStart) {
     const first = tracks(name)
     const loop = zone ? tracks(name.replace(/_01$/, '_02')) : []
+    const now = performance.now()
     action = {
-      start: performance.now(), first, loop, zone,
+      start: now, first, loop, zone, gestureStart: zone ? now : gestureStart,
       duration: Math.max(0, ...first.map((track) => track.duration)),
     }
   }
@@ -148,6 +150,9 @@ function memoControls(info, item, skeleton) {
     const zone = pointer.zone
     if (!zone || !skeleton || pointer.dragging) return
     pointer.dragging = true
+    const bone = zone.bone && skeleton.findBone(zone.bone)
+    if (bone?.parent) following.set(bone, { zone, x: bone.x, y: bone.y })
+    item.moving = true
     stopSpeech()
     const kind = zone.kind
     const prefix = kind.startsWith('HairPat') ? (kind.endsWith('2') ? 'Pat2' : 'Pat')
@@ -166,7 +171,7 @@ function memoControls(info, item, skeleton) {
       const endings = [prefix + 'End', prefix + '_End']
       if (prefix === 'Pat2') endings.push('PatEnd2')
       const end = endings.find((p) => tracks(p + '_01').length)
-      if (end) start(end + '_01')
+      if (end) start(end + '_01', null, action.gestureStart)
       else action = null
     } else if (event.type === 'pointerup' && pointer.student && !pointer.moved) talk()
     pointer = null
@@ -199,33 +204,62 @@ function memoControls(info, item, skeleton) {
     stopSpeech()
   }, { once: true })
 
-  // Drive the authored control bone in its parent's local axes, keeping
-  // each displacement within the limits of this student's Unity prefab.
-  function moveBone(zone) {
-    const bone = skeleton.findBone(zone.bone)
-    if (!bone?.parent) return
-    const origin = zone === eye ? zone : pointer.origin
-    const dx = pointer.pos.x - origin.x, dy = pointer.pos.y - origin.y
-    const { a, b, c, d } = bone.parent
-    const det = a * d - b * c
-    if (Math.abs(det) < 0.00001) return
-    const [left, bottom, right, top] = zone.limits
-    bone.x = Math.min(right, Math.max(left, bone.x + (dx * d - dy * b) / det))
-    bone.y = Math.min(top, Math.max(bottom, bone.y + (dy * a - dx * c) / det))
+  // Some controls have only a few pixels of travel. Spread that range over
+  // at least half the touch region so a small stroke doesn't hit both stops.
+  function target(base, delta, min, max, width) {
+    const gain = Math.min(1, (max - min) / (width * 0.5))
+    return Math.min(max, Math.max(min, base + delta * gain))
   }
 
-  return (sk, apply) => {
-    if (!action) return
-    const elapsed = (performance.now() - action.start) / 1000
-    const { first, duration, loop, zone } = action
-    if (!zone && elapsed > duration) {
-      action = null
+  function follow(bone, motion, dt) {
+    const { zone } = motion
+    const held = action?.zone === zone
+    // Spine resets the skeleton each frame. On release, follow the current
+    // end animation back to idle, even if another gesture has already begun.
+    let x = bone.x, y = bone.y
+    if (held) {
+      const origin = zone === eye ? zone : pointer.origin
+      const dx = pointer.pos.x - origin.x, dy = pointer.pos.y - origin.y
+      const { a, b, c, d } = bone.parent
+      const det = a * d - b * c
+      if (Math.abs(det) > 0.00001) {
+        const [left, bottom, right, top] = zone.limits
+        x = target(x, (dx * d - dy * b) / det, left, right, zone.w)
+        y = target(y, (dy * a - dx * c) / det, bottom, top, zone.w)
+      }
+    }
+    // Treat prefab speeds as fractions per 60 Hz frame. Older imports use
+    // the most common speeds for eyes and touch controls.
+    const speed = held ? zone.dragSpeed ?? (zone === eye ? 0.16 : 0.21)
+                       : zone.releaseSpeed ?? (zone === eye ? 0.07 : 0.15)
+    const weight = 1 - (1 - speed) ** (dt * 60)
+    motion.x += (x - motion.x) * weight
+    motion.y += (y - motion.y) * weight
+    if (!held && Math.hypot(x - motion.x, y - motion.y) < 0.01) {
+      following.delete(bone)
       return
     }
-    for (const track of first) apply(track, sk, Math.min(elapsed, track.duration), false)
-    if (elapsed > duration) {
-      for (const track of loop) apply(track, sk, elapsed - duration, true)
+    bone.x = motion.x
+    bone.y = motion.y
+  }
+
+  return (sk, apply, dt) => {
+    if (action) {
+      const now = performance.now()
+      const elapsed = (now - action.start) / 1000
+      const { first, duration, loop, zone, gestureStart } = action
+      if (!zone && elapsed > duration) action = null
+      else {
+        // Ease into single-pose clips, including when a quick stroke
+        // switches to the end clip before the first 100 ms have passed.
+        const weight = gestureStart == null ? 1 : Math.min(1, (now - gestureStart) / 100)
+        for (const track of first) apply(track, sk, Math.min(elapsed, track.duration), false, weight)
+        if (elapsed > duration) {
+          for (const track of loop) apply(track, sk, elapsed - duration, true, weight)
+        }
+      }
     }
-    if (zone?.bone) moveBone(zone)
+    for (const [bone, motion] of following) follow(bone, motion, dt)
+    return following.size > 0
   }
 }

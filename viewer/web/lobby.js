@@ -89,8 +89,8 @@ const lobby = (() => {
     return item.ready
   }
 
-  function apply(track, skeleton, time, loop) {
-    track?.apply(skeleton, -1, time, loop, null, 1, spine.MixBlend.replace, spine.MixDirection.mixIn)
+  function apply(track, skeleton, time, loop, weight = 1) {
+    track?.apply(skeleton, -1, time, loop, null, weight, spine.MixBlend.replace, spine.MixDirection.mixIn)
   }
 
   function draw(item, time, dt) {
@@ -112,7 +112,7 @@ const lobby = (() => {
       for (const track of tracks) {
         if (time <= track.duration) apply(track, skeleton, time, false)
       }
-      if (name === item.model) item.interact?.(skeleton, apply)
+      if (name === item.model && item.interact) item.moving = item.interact(skeleton, apply, dt)
       skeleton.updateWorldTransform(spine.Physics.update)
       renderer.drawSkeleton(skeleton)
     }
@@ -213,7 +213,9 @@ const lobby = (() => {
     let previous = started
     function tick(now) {
       const dt = (now - previous) / 1000
-      if (now === started || dt >= 1 / 30 - 0.001) {
+      // Draw more often during gestures, keeping idle and story playback inexpensive.
+      const interval = item.moving ? 1 / 60 : 1 / 30
+      if (now === started || dt >= interval - 0.001) {
         previous = now
         draw(item, Math.min(limit, start + (now - started) / 1000), dt)
       }
