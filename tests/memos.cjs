@@ -27,8 +27,18 @@ async function check() {
     const labels = await page.locator('#tabs button').allTextContents()
     const i = labels.indexOf('MomoTalk')
     assert.deepEqual(labels.slice(i, i + 3), ['MomoTalk', 'MemoLobbies', 'Extras'])
+    const headerHeights = async () => {
+      const heights = []
+      for (const [width, height] of [[390, 844], [844, 390], [1100, 680]]) {
+        await page.setViewportSize({ width, height })
+        heights.push((await page.locator('#library header').boundingBox()).height)
+      }
+      return heights
+    }
+    const storyHeights = await headerHeights()
     await page.getByText('MemoLobbies', { exact: true }).click()
     await page.waitForSelector('.memo-card:visible')
+    assert.deepEqual(await headerHeights(), storyHeights)
     assert.ok(await page.locator('.memo-card').first().evaluate((el) => el.clientHeight > 120))
     const entries = await page.evaluate(() => memoIndex)
     assert.ok(entries.length >= 275)
