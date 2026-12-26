@@ -8,8 +8,12 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="/fonts.css" />
     <script defer src="spine.js"></script>
-    <script defer src="lobby.js"></script>
     <script defer src="memo.js"></script>
+    <script defer src="fx.js"></script>
+    <script defer src="live.js"></script>
+    <script defer src="weather.js"></script>
+    <script defer src="emotes.js"></script>
+    <script defer src="motions.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -86,10 +90,22 @@
     </main>
     <main id="reader" hidden>
       <section id="stage">
-        <div id="background"></div>
-        <canvas id="lobby" hidden aria-hidden="true"></canvas>
+        <div id="scenery"><div id="background"></div></div>
+        <canvas id="live" hidden></canvas>
+        <div id="flash"></div>
+        <div id="former"><div></div></div>
+        <!-- For white silhouettes: how opaque they are, in the linear light in which the game mixes colours. app.js adapts
+             it to the picture behind them. -->
+        <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+          <filter id="linear" color-interpolation-filters="sRGB">
+            <feComponentTransfer><feFuncA type="identity" /></feComponentTransfer>
+          </filter>
+        </svg>
         <div id="cast"></div>
+        <canvas id="weather" hidden></canvas>
+        <div id="emotes"></div>
         <img id="popup" hidden alt="" />
+        <div id="captions"></div>
         <video id="film" playsinline hidden></video>
         <div id="location" hidden></div>
         <div id="dialogue">
@@ -102,6 +118,10 @@
           <p id="battleText"></p>
           <div id="battleResult"></div>
         </div>
+        <canvas id="downpour" hidden></canvas>
+        <canvas id="glare" hidden></canvas>
+        <canvas id="tint" hidden></canvas>
+        <div id="veil"></div>
         <div id="controls">
           <button id="exit">‹ Library</button>
           <div>

@@ -149,7 +149,7 @@ async Task Serve(HttpContext ctx)
         else if (Regex.IsMatch(path, @"^/fonts/[a-zA-Z0-9_-]+\.ttf$")) file = Path.Join(assets, path);
         else if (Regex.IsMatch(path, @"^/lobbies/[a-z0-9_-]+\.(?:json|atlas|skel|webp)$")) file = Path.Join(assets, path);
         else if (Regex.IsMatch(path, @"^/(?:index\.html|style\.css|[a-z]+\.js)$")) file = Path.Join(web, path);
-        else if (Regex.IsMatch(path, @"^/(?:library\.json|(?:scenes|images|music|effects|kr|jp|covers|video)/[^/]+\.(?:json|webp|jpg|png|ogg|wav|mp4))$"))
+        else if (Regex.IsMatch(path, @"^/(?:library\.json|(?:scenes|images|music|effects|kr|jp|covers|video|live)/[^/]+\.(?:json|webp|jpg|png|ogg|wav|mp4)|live/[^/]+\.(?:skel|atlas))$"))
         {
             var relative = Uri.UnescapeDataString(path[1..]);
             if (relative.Contains("..") || relative.Count(c => c == '/') > 1) { response.StatusCode = 400; return; }

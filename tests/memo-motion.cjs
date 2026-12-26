@@ -21,8 +21,10 @@ function stroke(fps, speeds = {}) {
   }
   const bone = { x: 0, y: 0, parent: { a: 0, b: -1, c: 1, d: 0 } }
   const skeleton = { findBone: () => bone, data: { findAnimation: () => null } }
-  const item = { controller: new AbortController(), speech: {} }
-  const update = context.memoControls({ zones: [zone] }, item, skeleton)
+  const controller = new AbortController()
+  const spot = (x, y) => ({ x: x * 3072, y: y * 1728 })
+  const figure = { skeleton, talks: [], spot, quiet() {} }
+  const update = context.memoControls({ zones: [zone] }, figure, controller.signal)
   const fire = (type, dx) => stage.dispatchEvent(Object.assign(new Event(type), {
     pointerId: 1, isPrimary: true, button: 0, clientX: 768 + dx, clientY: 432,
   }))
@@ -47,7 +49,7 @@ function stroke(fps, speeds = {}) {
   const released = sample(fps / 10)
   assert.ok(reversed < released && released < 0)
   assert.equal(sample(fps * 3), 0)
-  item.controller.abort()
+  controller.abort()
   return { early, released }
 }
 

@@ -1,6 +1,6 @@
 'use strict'
 
-let memoIndex, memoButton
+let memoIndex, memoButton, memoTouch
 
 async function renderMemos(query, ticket) {
   const grid = $('memoGrid')
@@ -48,14 +48,27 @@ async function openMemo(info, card) {
   $('library').hidden = true
   $('reader').hidden = false
   music(info.music)
-  await lobby.replay(info)
-  if (memoButton === card) $('stage').setAttribute('aria-busy', 'false')
+  const scene = info.model + '.webp',
+    controller = (memoTouch = new AbortController())
+  let figure
+  const touch = (found) => memoControls(info, (figure = found), controller.signal)
+  try {
+    if (!prefs.reduce) await window.live?.show(scene, 'Idle_01', liveOptions, touch)
+    if (!figure && !controller.signal.aborted) {
+      const found = await window.live?.still(scene, liveOptions)
+      if (found && !controller.signal.aborted) touch(found)
+    }
+  } catch (error) {
+    console.warn('Using the Memorial Lobby still', error)
+  }
+  if (memoTouch === controller) $('stage').setAttribute('aria-busy', 'false')
 }
 
 function closeMemo() {
   if (!memoButton) return
-  lobby.close()
-  voice.pause()
+  memoTouch.abort()
+  memoTouch = null
+  window.live?.hide()
   music('')
   $('reader').hidden = true
   $('stage').classList.remove('memo')
@@ -74,24 +87,20 @@ document.addEventListener('keydown', (event) => {
   }
 })
 
-function memoControls(info, item, skeleton) {
+// `figure` comes from live.js: the student on screen, what she can say, and where things are.
+function memoControls(info, figure, signal) {
   const stage = $('stage')
-  const { signal } = item.controller
-  const talks = Object.keys(item.speech).filter((name) => /^Talk_\d+_M$/.test(name)).sort()
+  const { skeleton, talks } = figure
   const eye = info.zones.find((z) => z.kind === 'EyeIK')
   const hair = info.zones.filter((z) => z.kind.startsWith('HairPat'))
   const special = info.zones.filter((z) => /^(Touch|Pinch|HandFollow)/.test(z.kind))
   const body = info.zones.find((z) => z.kind === 'BodyTouch')
-  const timers = []
   const following = new Map()
   let pointer, hold, action, talkIndex = 0
 
   function point(event) {
     const rect = stage.getBoundingClientRect()
-    return {
-      x: ((event.clientX - rect.left) / rect.width - 0.5) * 3072,
-      y: (0.5 - (event.clientY - rect.top) / rect.height) * 1728,
-    }
+    return figure.spot((event.clientX - rect.left) / rect.width - 0.5, 0.5 - (event.clientY - rect.top) / rect.height)
   }
 
   function inside(p, box) {
@@ -107,15 +116,8 @@ function memoControls(info, item, skeleton) {
     const center = eye?.bone && skeleton?.findBone(eye.bone)
     const region = hair[0]
     if (!region) return false
-    const x = center?.worldX ?? region.x
-    const y = center ? center.worldY - 960 : region.y - region.h / 2
+    const { x, y } = center ? figure.on(center) : { x: region.x, y: region.y - region.h / 2 }
     return Math.hypot(p.x - x, p.y - y) < Math.min(420, Math.max(175, region.w * 0.47))
-  }
-
-  function stopSpeech() {
-    for (const timer of timers) clearTimeout(timer)
-    timers.length = 0
-    voice.pause()
   }
 
   function tracks(prefix) {
@@ -136,14 +138,8 @@ function memoControls(info, item, skeleton) {
 
   function talk() {
     if (!talks.length) return
-    stopSpeech()
-    const name = talks[talkIndex++ % talks.length]
-    start(name.slice(0, -2))
-    for (const event of item.speech[name]) {
-      const clip = item.voices[event.key]
-      const path = prefs.language === 'both' ? clip.jp || clip.kr : clip[prefs.language]
-      if (path) timers.push(setTimeout(() => play(voice, path), event.time * 1000))
-    }
+    action = null
+    figure.say(talks[talkIndex++ % talks.length])
   }
 
   function drag() {
@@ -152,8 +148,7 @@ function memoControls(info, item, skeleton) {
     pointer.dragging = true
     const bone = zone.bone && skeleton.findBone(zone.bone)
     if (bone?.parent) following.set(bone, { zone, x: bone.x, y: bone.y })
-    item.moving = true
-    stopSpeech()
+    figure.quiet()
     const kind = zone.kind
     const prefix = kind.startsWith('HairPat') ? (kind.endsWith('2') ? 'Pat2' : 'Pat')
       : kind.startsWith('Pinch') ? 'Pinch'
@@ -182,16 +177,14 @@ function memoControls(info, item, skeleton) {
     const p = point(event)
     const zone = [...special, ...hair].find((z) => inside(p, z))
     const student = !!zone || inside(p, body) || onFace(p)
-    pointer = { id: event.pointerId, origin: p, pos: p, zone: zone || eye, student }
+    pointer = { id: event.pointerId, at: [event.clientX, event.clientY], origin: p, pos: p, zone: zone || eye, student }
     stage.setPointerCapture(event.pointerId)
     hold = setTimeout(drag, 260)
   }, { signal })
   stage.addEventListener('pointermove', (event) => {
     if (event.pointerId !== pointer?.id) return
-    const p = point(event)
-    pointer.pos = p
-    const distance = Math.hypot(p.x - pointer.origin.x, p.y - pointer.origin.y)
-    if (distance * stage.clientWidth / 3072 >= 6) {
+    pointer.pos = point(event)
+    if (Math.hypot(event.clientX - pointer.at[0], event.clientY - pointer.at[1]) >= 6) {
       pointer.moved = true
       drag()
     }
@@ -201,7 +194,7 @@ function memoControls(info, item, skeleton) {
   window.addEventListener('blur', release, { signal })
   signal.addEventListener('abort', () => {
     clearTimeout(hold)
-    stopSpeech()
+    figure.quiet()
   }, { once: true })
 
   // Some controls have only a few pixels of travel. Spread that range over
@@ -260,6 +253,5 @@ function memoControls(info, item, skeleton) {
       }
     }
     for (const [bone, motion] of following) follow(bone, motion, dt)
-    return following.size > 0
   }
 }

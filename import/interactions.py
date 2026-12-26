@@ -57,6 +57,8 @@ def read_zones(path):
 def gallery(zones):
     assets = Path('Assets')
     dest = assets/'lobbies'
+    dest.mkdir(exist_ok=True)
+    scenes = json.loads((assets/'live/index.json').read_text(encoding='utf-8'))
     entries = {}
     for episode in json.loads((assets/'library.json').read_text(encoding='utf-8')):
         if episode.get('kind') != 'relationship':
@@ -65,10 +67,10 @@ def gallery(zones):
             music = ''
             for step in json.loads((assets/f'scenes/{group}.json').read_text(encoding='utf-8')):
                 music = step.get('music', music)
-                if step.get('lobbyAnimation') != 'Idle_01':
+                if step.get('anim') != 'Idle_01' or not step.get('bg', '').endswith('_home.webp'):
                     continue
                 model = Path(step['bg']).stem
-                if model in entries:
+                if model in entries or step['bg'] not in scenes:
                     continue
                 boxes = zones.get(model.removesuffix('_home'), [])
                 if not boxes:
@@ -82,6 +84,10 @@ def gallery(zones):
     temp = dest/'index.json.tmp'
     temp.write_text(json.dumps(index, separators=(',', ':')))
     temp.replace(dest/'index.json')
+    # Earlier versions kept a second copy of the artwork here. Assets/live has it.
+    for old in dest.iterdir():
+        if old.name != 'index.json' and not old.name.endswith('_preview.webp'):
+            old.unlink()
     print(f'Indexed {len(index)} interactive Memorial Lobbies', flush=True)
 
 

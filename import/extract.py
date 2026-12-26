@@ -61,8 +61,9 @@ def database():
 def tables(names=None):
     work.mkdir(exist_ok=True)
     db = database()
-    for name in names or ('ScenarioMode','ScenarioCharacterName','ScenarioBGName','BGM','AcademyFavorSchedule',
-                 'Character','Localize','LocalizeEtc','LocalizeCharProfile','AcademyMessanger','EventContentScenario','EventContentStage','ScenarioScript'):
+    for name in names or ('ScenarioMode','ScenarioCharacterName','ScenarioBGName','BGM','BGM_Global','AcademyFavorSchedule',
+                 'Character','Localize','LocalizeEtc','LocalizeCharProfile','AcademyMessanger','EventContentScenario','EventContentStage',
+                 'ScenarioTransition','ScenarioBGEffect','ScenarioCharacterEmotion','ScenarioScript'):
         print('Reading', name, flush=True)
         with (work/(name+'.bin')).open('wb') as f:
             for (row,) in db.execute(f'SELECT Bytes FROM {name}DBSchema ORDER BY rowid'):

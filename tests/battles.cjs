@@ -46,8 +46,7 @@ async function check() {
     await page.waitForSelector('#dialogue:visible')
     const after = await page.textContent('#line')
     assert.match(after, /Helmet Gang/)
-    await key('ArrowLeft') // The script holds the city background before Ayane speaks.
-    await key('ArrowLeft')
+    await key('ArrowLeft') // Skips the pause on the city background before Ayane speaks.
     assert.equal(await page.isVisible('#battleResult img'), true)
     await key('ArrowLeft')
     assert.equal(await page.isVisible('#battleResult img'), false)

@@ -20,8 +20,8 @@ const prefs = read('prefs', {
   speed: 22,
   reduce: false,
 })
-const display = (s) =>
-  (s || '').replace(/\[USERNAME\]\s*/gi, prefs.username ? prefs.username + ' ' : '').trim()
+const named = (s) => (s || '').replace(/\[USERNAME\]\s*/gi, prefs.username ? prefs.username + ' ' : '')
+const display = (s) => named(s).trim()
 const element = (tag, text, cls) => {
   const el = document.createElement(tag)
   if (text) el.textContent = text
@@ -39,10 +39,16 @@ function image(path, cls) {
   img.src = '/' + path
   return img
 }
+// Where the game's screen puts characters: their five places, and how far left of those they stand. In units of
+// which the stage is 2960 wide.
+const PLACES = [-925, -435, 0, 435, 925],
+  ASIDE = -33,
+  TALL = 1.11044, // The height of their pictures, in stages.
+  CLOSER = 1.4
 function portraitSource(model, face, height) {
   const pixels = height * (window.devicePixelRatio || 1)
   const size = [832, 1248, 1664, 2496, 3328].find((n) => n + 1 >= pixels) || 3328
-  return '/pose/' + model + '/' + face + '.webp?height=' + size + '&v=2'
+  return '/pose/' + model + '/' + face + '.webp?height=' + size + '&v=3'
 }
 function portrait(img, model, face, height) {
   img.dataset.model = model
@@ -112,10 +118,12 @@ function modal(title) {
   $('modalTitle').textContent = title
   $('content').replaceChildren()
   $('modal').showModal()
+  panning?.pause()
   return $('content')
 }
 $('close').onclick = () => $('modal').close()
 $('modal').onclose = () => {
+  if (panning?.playState === 'paused') panning.play()
   if (current) schedule()
 }
 for (let b of document.querySelectorAll('.settings'))
@@ -131,7 +139,6 @@ for (let b of document.querySelectorAll('.settings'))
         save('prefs', prefs)
         settings()
         if (key === 'language') voice.pause()
-        if (key === 'reduce' && current && state.lobby) render()
       }
     }
     $('full').onclick = () =>
@@ -447,87 +454,183 @@ async function openChat(ep, stories, mode = 'messages', matches = null) {
   showView(isChat(ep) ? mode : 'stories')
 }
 
+// The camera showing a picture as usual; see aim.
+const WHOLE = { x: 0, y: 0, width: 3160 }
 // Apply commands up to a visible beat. Capture the stage at each stop for back/log.
 const initial = () => ({
   at: -1,
   cast: {},
+  leaving: {}, // Characters fading out on this beat.
   branch: 0,
   bg: 'bg_black.jpg',
-  lobby: null,
+  anim: '',
   music: '',
   popup: '',
   place: '',
+  camera: WHOLE,
+  weather: [], // Effects over the picture.
+  marks: [], // Effects set off on this beat.
+  emotes: [], // Emotes that pop up on this beat.
+  captions: [], // Timed subtitles still on screen.
+  cinema: false, // Within a passage that plays by itself.
 })
+// Whether a command places a character. A few do so without naming a face.
+const places = (c) => !!(c.face || c.model)
 function cue(c, scene = state) {
   let slot = c.slot || 0
   if (c.action === 'hide' && !slot) {
     scene.cast = {}
+    scene.leaving = {}
     return
   }
-  if (c.face) {
+  if (places(c) || c.action === 'hide') delete scene.leaving?.[slot]
+  if (places(c)) {
     if (c.model) {
       const previous = scene.cast[slot]
       scene.cast[slot] = {
         model: c.model,
-        face: c.face,
-        action: '',
+        face: c.face || (previous?.model === c.model && previous.face) || '01',
+        radio: c.radio,
+        action: (previous?.model === c.model && previous.action) || '',
+        enters: previous?.model === c.model && previous.enters,
+        depth: (previous?.model === c.model && previous.depth) || 0,
         position: previous?.model === c.model ? previous.position : slot,
       }
     } else delete scene.cast[slot]
   }
   const actor = scene.cast[slot]
+  if (c.action === 'fx') {
+    const mark = { effect: c.effect, slot, place: PLACES[(actor?.position ?? slot) - 1] ?? 0, x: c.x || 0, y: c.y || 0, key: `${scene.at}/${scene.marks.length}` }
+    // This one flickers on until the script places the character anew or takes it away.
+    if (c.effect !== 'p_glitch') scene.marks.push(mark)
+    else if (actor) actor.mark = { ...mark, key: `${scene.at}/${slot}` }
+    return
+  }
   if (!actor) return
-  if (['d', 'dl', 'dr', 'hide', 'falldownl', 'falldownr'].includes(c.action)) delete scene.cast[slot]
+  if (c.action === 'em') {
+    scene.emotes.push({ emote: c.effect, slot, key: `${scene.at}/${scene.emotes.length}` })
+    return
+  }
+  if (['d', 'dl', 'dr', 'hide', 'falldownl', 'falldownr'].includes(c.action)) {
+    if (c.action !== 'hide') (scene.leaving ??= {})[slot] = { ...actor, exit: c.action }
+    delete scene.cast[slot]
+  } else if (['a', 'al', 'ar'].includes(c.action)) actor.enters = c.action
   else if (/^m[1-5]$/.test(c.action)) {
     // Script slots identify actors throughout a scene. Movement only changes
     // their screen position. Later expressions still address the original slot.
     actor.position = Number(c.action[1])
   } else if (c.action === 'closeup') actor.close = true
   else if (c.action === 'black') actor.black = true
+  else if (c.action === 'white') actor.white = true
+  // On a call: the same look as characters whose name in the script says they are on the radio.
+  else if (c.action === 'sig') actor.radio = true
   else if (['greeting', 'jump', 'hophop', 'shake', 'stiff'].includes(c.action)) actor.action = c.action
 }
-function advance(choice, quiet = false) {
+function direct(step, scene = state) {
+  // Of several characters named together, the later ones stand in front. Being named alone changes nothing.
+  const order = [...new Set((step.cues || []).filter(places).map((c) => c.slot || 0))]
+  for (const command of step.cues || []) cue(command, scene)
+  if (order.length > 1)
+    order.forEach((slot, i) => {
+      for (const group of [scene.cast, scene.leaving ?? {}]) if (group[slot]) group[slot].depth = i
+    })
+  light(step, scene)
+}
+// Who is lit and who stands back. As in the game: the speaker is lit, or without a line the character listed last, and
+// whoever the script highlights. A voice from elsewhere darkens everyone. Rows that list nobody change nothing.
+function light({ cues = [], speaker, name, text, type, timed }, scene) {
+  const listed = cues.filter(places).map((c) => c.slot || 0),
+    lit = cues.filter((c) => c.action === 'h').map((c) => c.slot || 0),
+    // Narration and sounds have no name, and leave the characters as they are.
+    elsewhere = !!text && !!name && !speaker && !type && !timed && !options(text).length
+  const anew = listed.length > 0 || elsewhere
+  if (speaker) lit.push(speaker)
+  else if (listed.length && !elsewhere) lit.push(listed.at(-1))
+  for (const [slot, actor] of [...Object.entries(scene.cast), ...Object.entries(scene.leaving ?? {})]) {
+    if (lit.includes(Number(slot))) actor.dim = false
+    else if (anew) actor.dim = true
+  }
+}
+function advance(choice, quiet = false, hurry = false) {
   if (presenting && !quiet) return
   if (state.at >= steps.length) return
   if (choice !== undefined) {
     state.branch = choice.id
     history.at(-1).answer = choice
   }
+  // What a pause without a line has shown, moved or sounded goes on into the next beat.
+  const before = history.at(-1),
+    passing = !!before && silent(before)
   for (const a of Object.values(state.cast)) {
     a.action = ''
-    a.close = false
+    a.goes = passing
+    a.enters = false
+    if (!passing) a.close = false
   }
-  state.popup = ''
-  let changed = false
+  if (!passing) state.leaving = {}
+  for (const a of Object.values(state.leaving ?? {})) a.goes = true
+  if (!passing) state.popup = ''
+  state.shake = false
+  delete state.timeline
+  delete state.pan
+  delete state.view
+  const moving = state.anim
+  let fade = null,
+    first = null
+  const onward = before && (before.timeline || (before.cinema && passing))
+  // Only the fades of ordinary backgrounds can be cut short.
+  const present = () => render(fade && { ...fade, brief: !moving && !state.anim && !(state.cinema && state.timeline) }, onward && (state.cinema || state.timeline), passing, state.timeline ? null : first)
   state.effect = ''
+  state.marks = []
+  state.emotes = []
   while (++state.at < steps.length) {
     const s = steps[state.at]
     if (s.reset) {
       state.cast = {}
-      state.lobby = null
+      state.leaving = {}
       state.branch = 0
       state.place = ''
+      state.camera = WHOLE
+      state.weather = []
+      state.captions = []
+      state.cinema = false
+      delete state.said
       continue
     }
     if (s.branch && s.branch !== state.branch) continue
     if (s.battle) {
-      state.cast = {}
-      state.lobby = null
-      state.place = ''
+      Object.assign(state, { cast: {}, leaving: {}, place: '', anim: '', camera: WHOLE, weather: [], captions: [], cinema: false, rolling: false })
+      delete state.said
     }
+    if (hurry) state.leaving = {}
+    if (s.fade) [fade, first] = [joined(fade, s.fade), null]
+    else if (fade && !first && (s.cues || s.sound || s.shake)) first = opening()
+    if (s.menu) state.cinema = s.menu === 'hide'
+    if (s.clear || s.menu === 'show') state.captions = []
+    // The last line stays in its box during a pause, until the script clears it or the picture changes.
+    if (s.clear || s.menu || s.bg || s.fade || s.video || s.boxless) delete state.said
+    if (s.camera) turn(s.camera)
+    if (s.shake) state.shake = true
+    if (s.weather) state.weather = s.weather
     if (s.bg) {
-      changed = state.bg !== s.bg
+      state.leaving = {}
       state.bg = s.bg
+      state.anim = s.anim || ''
+      state.zoom = s.zoom || 1
       state.place = ''
-      state.lobby =
-        s.lobbyAnimation && isRelationship(current)
-          ? lobby.cue(steps, state.at, state.branch)
-          : null
     }
-    if (s.music !== undefined) state.music = s.music
+    if (s.music !== undefined) state.music = track(s)
     if (s.sound) state.effect = s.sound
     if (s.popup) state.popup = s.popup
-    for (const c of s.cues || []) cue(c)
+    direct(s)
+    if (startsTimed(state.at) || flickers(state.at)) {
+      delete state.said
+      collectTimeline()
+      history.push(structuredClone(state))
+      if (!quiet) present()
+      state.place = ''
+      return
+    }
     if (s.type === 'place') {
       state.place = s.text
       continue
@@ -535,17 +638,449 @@ function advance(choice, quiet = false) {
     if (
       s.text ||
       videos[s.video] ||
-      (s.wait >= 750 && changed && state.bg !== 'bg_black.jpg' && !Object.keys(state.cast).length)
+      // A click ends all pauses up to the next picture or move of the camera.
+      (pauses(state.at, state) && !(hurry && !s.bg && !(s.camera?.time > CUT)))
     ) {
-      if (state.lobby && s.type === 'caption') state.lobby.caption++
+      if (s.text && !s.timed) state.rolling = false
+      if (s.text) state.said = s.type || s.battle || s.timed || options(s.text).length ? undefined : state.at
+      if (s.text) state.captions = []
       history.push(structuredClone(state))
-      if (!quiet) render()
+      if (!quiet) present()
       state.place = ''
       return
     }
   }
-  if (!quiet) finish()
+  if (quiet) return
+  if (fade && !fade.cross && !prefs.reduce && state.bg === 'bg_black.jpg') fadeOut(fade)
+  else finish()
 }
+// What a fade reveals. As in the game, whatever the script does in the rows after it waits until it is over.
+function opening() {
+  const { cast, leaving, marks, emotes, shake, effect } = structuredClone(state)
+  for (const actor of [...Object.values(state.cast), ...Object.values(state.leaving ?? {})])
+    Object.assign(actor, { goes: true, enters: false, action: '' })
+  return { cast, leaving, marks, emotes, shake, effect }
+}
+// The song for the chosen voices: a few have a Korean version.
+const track = (s) => (prefs.language === 'kr' && s.musicKorean) || s.music
+// Whether the story rests at this step although nobody speaks: for every pause of the script, as in the game.
+const pauses = (at, scene) => steps[at].wait > 0 || passes(at, scene)
+// How long a picture stays before another one takes its place, or null if something is said over it first.
+function hold(at, scene) {
+  let ms = steps[at].wait || 0
+  if (steps[at].text) return null
+  for (let i = at + 1; i < steps.length; i++) {
+    const s = steps[i]
+    if (s.branch && s.branch !== scene.branch) continue
+    if (s.bg) return s.bg === steps[at].bg ? null : { ms, next: s }
+    // Longer pauses on a picture without characters and moves of the camera are beats of their own.
+    const alone = steps[at].bg !== 'bg_black.jpg' && !Object.keys(scene.cast).length
+    if (s.reset || s.text || s.video || (s.camera?.time > CUT && s.wait) || (alone && s.wait >= 750)) return null
+    ms += s.wait || 0
+  }
+  return null
+}
+// A picture without a pause that fades in only to give way to the next.
+function passes(at, scene) {
+  const { bg, anim, fade } = steps[at]
+  if (!bg || anim || bg === 'bg_black.jpg' || bg === 'bg_white.jpg') return false
+  const held = hold(at, scene)
+  if (!held || held.ms) return false
+  return !!held.next.fade?.cross || (fade ? (fade.cross ? fade.out : fade.in) >= 100 : false)
+}
+// Pictures that flash by one after another. They are played as one sequence, which keeps better time.
+function flickers(at) {
+  const held = !state.anim && steps[at].bg && hold(at, state)
+  return !!held && held.ms > 0 && held.ms < 750 && !held.next.fade && !held.next.anim && !held.next.text
+}
+// Point the camera somewhere else. A move is drawn by the beat it belongs to; scripts set where it starts by a move of 10 ms.
+const CUT = 10
+function turn({ x = 0, y = 0, width, time = 0 }) {
+  if (time > CUT) state.pan = { from: state.camera, time }
+  else delete state.pan
+  state.camera = { x, y, width }
+}
+// The last picture of a story fades away before the reader is asked what to do next.
+async function fadeOut(fade) {
+  stopMedia()
+  const ticket = ++frameId
+  presenting = true
+  if (!(await veil(true, { ...fade, brief: true }, fade.out, ticket))) return
+  window.live?.hide()
+  calm()
+  commitCast([])
+  $('background').style.backgroundImage = 'none'
+  $('dialogue').hidden = $('popup').hidden = true
+  finish()
+}
+// Passing several backgrounds at once also joins their fades into one.
+function joined(before, after) {
+  if (!before) return after
+  // Black or white, then melting into the next picture: the same as fading back in.
+  if (after.cross && !before.cross) return { ...before, in: after.out }
+  if (before.cross && !after.cross) return after
+  return { ...after, out: Math.max(before.out, after.out) }
+}
+// Animated scenes with timed subtitles play by themselves, as in the game.
+function startsTimed(from) {
+  if (!state.anim) {
+    // Over ordinary pictures each picture, and each fade, is a sequence of its own.
+    for (let i = from; i < steps.length; i++) {
+      const s = steps[i]
+      if (s.branch && s.branch !== state.branch) continue
+      if (s.timed && (s.text || state.cinema)) return true
+      if (s.reset || s.text || s.video || (i > from && (s.bg || s.fade || s.menu))) return false
+    }
+    return false
+  }
+  for (let i = from; i < steps.length; i++) {
+    const s = steps[i]
+    if (s.reset) return false
+    if (s.branch && s.branch !== state.branch) continue
+    if (s.timed) return true
+    if (s.text || s.video || (s.bg && !s.anim)) return false
+  }
+  return false
+}
+const RESTING = 'Talk_Rest'
+let flashes = new Map() // The pictures of a sequence of flashes, ready to be shown.
+function paintBackground(picture) {
+  const { style, dataset } = $('background')
+  style.backgroundImage = 'url("' + picture.src + '")'
+  $('background').picture = picture
+  dataset.shape = picture.src.endsWith('.webp') ? 0 : picture.naturalWidth / picture.naturalHeight
+}
+// White silhouettes are mixed with what is behind them in linear light in the game, but not by the browser. Their opacity
+// makes up for that, for the shade that most of the picture behind them has.
+function blendWhite() {
+  const canvas = element('canvas'),
+    size = 32
+  canvas.width = canvas.height = size
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  let shade = 0
+  if ($('background').picture) {
+    context.drawImage($('background').picture, 0, 0, size, size)
+    const { data } = context.getImageData(0, 0, size, size)
+    const shades = Array.from({ length: size * size }, (_, i) => (data[4 * i] + data[4 * i + 1] + data[4 * i + 2]) / 765)
+    shade = Math.min(shades.sort((a, b) => a - b)[shades.length >> 1], 0.9)
+  }
+  const light = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  const screen = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)
+  const table = Array.from({ length: 256 }, (_, i) => (screen(i / 255 + (1 - i / 255) * light(shade)) - shade) / (1 - shade))
+  const curve = document.querySelector('#linear feFuncA')
+  curve.setAttribute('type', 'table')
+  curve.setAttribute('tableValues', table.map((v) => Math.max(0, v).toFixed(4)).join(' '))
+}
+// Whether an animation starts before the next timed subtitle.
+function animatesFirst(from) {
+  for (let i = from; i < steps.length; i++) {
+    const s = steps[i]
+    if (s.branch && s.branch !== state.branch) continue
+    if (s.anim) return true
+    if (s.reset || s.timed) return false
+  }
+  return false
+}
+// In "Never Letting Go Part 2" the English names run into the club beside them, in the game too. Later episodes have
+// six spaces before the club in the same place, so do the same here, unless the game's text has gained its own.
+function clubSpacing(subtitle, at) {
+  while (at > 0 && !steps[at].reset) at--
+  const [first, ...rest] = subtitle.parts
+  if (steps[at].group !== 12195 || subtitle.x !== -900 || first?.text !== 'Foreclosure Task Force') return subtitle
+  return { ...subtitle, parts: [{ ...first, text: '      ' + first.text }, ...rest] }
+}
+// Gather the whole automatic sequence into one beat, so that Back, the log and
+// saved progress treat it as a unit.
+function collectTimeline() {
+  const timeline = { anim: state.anim, music: state.music, actions: [], captions: state.captions, bg: state.bg }
+  // Where the camera is when it begins; state.camera ends up where it is at the end.
+  const { pan } = state
+  state.view = state.camera
+  timeline.weather = state.weather
+  state.rolling = true
+  const add = (action) => timeline.actions.push(action)
+  // After a choice the line before it is over, so do not play it again: rest until the next one.
+  // No animation has this name, which leaves the scene in its idle loop.
+  if (!steps[state.at].bg && animatesFirst(state.at)) timeline.anim = RESTING
+  let flashing = flickers(state.at) // Whether the picture on screen gives way to the next one within this sequence.
+  for (let i = state.at; i < steps.length; i++) {
+    const s = steps[i]
+    if (i > state.at) {
+      if (s.reset) break
+      if (s.branch && s.branch !== state.branch) continue
+      const flash = flashing && s.bg && !s.anim && !s.fade && !s.cues && !!hold(i, state)
+      if ((s.text && !s.timed) || s.video || (s.bg && !flash && (s.bg !== state.bg || !s.anim))) break
+      if (!state.anim && (s.fade || s.menu)) break
+      if (flash) {
+        add({ picture: (state.bg = s.bg), camera: state.camera })
+        flashing = flickers(i)
+      }
+      if (s.camera) {
+        turn(s.camera)
+        add({ camera: state.camera, pan: state.pan })
+        delete state.pan
+      }
+      if (s.shake) add({ shake: true })
+      if (s.weather) add({ weather: (state.weather = s.weather) })
+      direct(s)
+      if (s.anim && s.anim !== state.anim) add({ anim: (state.anim = s.anim) })
+      if (s.music !== undefined) add({ music: (state.music = track(s)) })
+      if (s.sound) add({ sound: s.sound })
+    }
+    if (s.clear) {
+      add({ clear: true })
+      state.captions = []
+    }
+    if (s.timed) {
+      const subtitle = clubSpacing(s.timed, i)
+      add({ subtitle, voice: spoken(s) })
+      state.captions = [...state.captions, subtitle]
+    }
+    if (s.wait) add({ wait: s.wait })
+    state.at = i
+  }
+  state.timeline = timeline
+  if (pan) state.pan = pan
+}
+const CANVAS = 2973 // Width of the game's subtitle canvas, measured from four recordings; it is 16:9.
+const SURFACING = 2000 // How long the game takes over a line that fades in, before it goes on.
+const typeDelay = 40 // Milliseconds per character, on top of the script's pauses. Measured from two recordings.
+let playing = 0
+// Count only time the animation also advances: not while a dialog is open, and
+// at most 100 ms per frame, so a hidden tab pauses both together.
+// A pause ends on a frame, a little late. The next one makes up for it, so long scenes keep time with their music.
+let late = 0
+function sleep(ms, ticket, progress) {
+  return new Promise((resolve) => {
+    const whole = ms
+    let last = performance.now()
+    ms -= late
+    late = 0
+    const tick = (now) => {
+      if (ticket !== frameId) return resolve(false)
+      if (!$('modal').open) ms -= Math.min(Math.max(now - last, 0), 100)
+      last = now
+      progress?.(whole - ms)
+      if (ms <= 0) {
+        late = -ms
+        resolve(true)
+      }
+      else requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+}
+// Show the part of the picture that the camera points at. Measured from recordings: the game shows 0.936 of the width
+// the script asks for, and a move goes evenly, in place as well as in size.
+const VISIBLE = 0.93613
+let panning = null,
+  shaking = null
+function aim(camera, pan) {
+  const picture = $('background')
+  panning?.cancel()
+  panning = null
+  const shape = Number(picture.dataset.shape)
+  // Stills of animated scenes and very wide pictures simply fill the stage.
+  if (!(shape < 16 / 9)) {
+    picture.style.cssText += ';inset:0;width:auto;height:auto;transform:none'
+    return
+  }
+  const place = ({ x, y, width }) =>
+    `translate(-50%, -50%) scale(${WHOLE.width / width}) translate(${(-x / WHOLE.width) * 100}%, ${(y / WHOLE.width) * shape * 100}%)`
+  picture.style.inset = '50% auto auto 50%'
+  picture.style.width = 100 / VISIBLE + '%'
+  picture.style.height = ((100 / VISIBLE) * 16) / 9 / shape + '%'
+  picture.style.transform = place(camera)
+  if (pan && !prefs.reduce)
+    panning = picture.animate([{ transform: place(pan.from) }, { transform: place(camera) }], { duration: pan.time })
+}
+// The picture shakes sideways, less and less: the curve set in the game's own screen, 60 values a second, in units of
+// the whole picture, which is 3160 wide.
+function shake() {
+  shaking?.cancel()
+  if (prefs.reduce) return
+  const swings = [
+    0, 18.4, 58.2, 95, 104.3, 78.6, 35, -7.6, -30.3, -18.6, 15.2, 49, 61.8, 56.1, 41.7, 23.1, 4.8, -8.8, -13.4, -10.4,
+    -3.7, 4.7, 13, 19.4, 21.9, 20.4, 16.4, 11, 5.5, 1.1, -1.3, -3, -4.2, -4.7, -4.3, -2.9, 0,
+  ]
+  shaking = $('scenery').animate(
+    { translate: swings.map((way) => way / 31.6 + 'cqw 0') },
+    { duration: 600 },
+  )
+}
+// Close or lift the veil the way the game does: slowly at first when closing, slowly at last when lifting. The
+// game mixes it in linear light, so the opacity is bent to look the same in screen colours.
+let hurried = false // The reader has clicked during a fade that may be cut short.
+async function veil(closing, { white, brief, swipe }, ms, ticket) {
+  const { style } = $('veil')
+  style.background = white ? 'white' : swipe ? SHEET : 'black'
+  $('veil').classList.toggle('sheet', !!swipe)
+  let gone = late,
+    last = performance.now()
+  late = 0
+  while (gone < ms) {
+    const now = await new Promise(requestAnimationFrame)
+    if (ticket !== frameId) return false
+    if (hurried && brief) break
+    if (!$('modal').open) gone += Math.min(Math.max(now - last, 0), 100)
+    last = now
+    const share = Math.min(gone / ms, 1)
+    if (swipe) {
+      // Half the time it moves and half the time it waits, covering everything.
+      const moved = Math.min(Math.max(share * 2 - (closing ? 0 : 1), 0), 1),
+        along = moved * moved * (3 - 2 * moved) - (closing ? 1 : 0)
+      style.transform = `translateX(${along * swipe * 100}%)`
+      style.opacity = 1
+      continue
+    }
+    const strength = closing ? share ** 2 : (1 - share) ** 2
+    style.opacity = white ? strength ** 0.68 : 1 - (1 - strength) ** (1 / 2.2)
+  }
+  style.transform = ''
+  style.opacity = closing ? 1 : 0
+  late = Math.max(gone - ms, 0)
+  return true
+}
+
+// The sheet that swipes draw across the screen: black, with the game's soft edges. How much of the light it blocks every
+// 8/512 of its width, from either end.
+const SHEET = (() => {
+  const edge = [0, 0.039, 0.078, 0.133, 0.204, 0.29, 0.392, 0.498, 0.612, 0.725, 0.831, 0.925, 1].map(
+    (blocks, i) => [1 - (1 - blocks) ** (1 / 2.2), ((i * 8 + 4) / 512) * 100],
+  )
+  const stops = [...edge, ...edge.map(([a, at]) => [a, 100 - at]).reverse()]
+  return `linear-gradient(90deg, ${stops.map(([a, at]) => `rgb(0 0 0 / ${a.toFixed(3)}) ${at.toFixed(2)}%`).join(', ')})`
+})()
+// Let the picture before melt into the one that is there now.
+async function melt({ brief }, ms, ticket) {
+  const { style } = $('former')
+  let gone = late,
+    last = performance.now()
+  late = 0
+  while (gone < ms && !(hurried && brief)) {
+    const now = await new Promise(requestAnimationFrame)
+    if (ticket !== frameId) return false
+    if (!$('modal').open) gone += Math.min(Math.max(now - last, 0), 100)
+    last = now
+    style.opacity = 1 - Math.min(gone / ms, 1)
+  }
+  style.opacity = 0
+  late = Math.max(gone - ms, 0)
+  return true
+}
+// Milliseconds the current talk still needs. In story cutscenes talks are padded to 20 seconds or so, and the game
+// goes on by the script's pauses alone.
+const talking = () => (state.bg.startsWith('sc') ? 0 : window.live?.remaining() || 0)
+async function finishTalk(ticket) {
+  while (talking() > 50) if (!(await sleep(50, ticket))) return false
+  return true
+}
+// The recording of a line for the chosen voices.
+const spoken = (s) => ({ kr: s.korean, jp: s.japanese, both: s.japanese || s.korean })[prefs.language]
+// An empty subtitle in its place. With complete, one that has been there for a while.
+function caption({ x = 0, y = 0, size = 60, parts, align = '', style }, complete = false) {
+  const line = element('p', '', align)
+  const across = (x / CANVAS) * 100
+  if (align === 'right') line.style.right = 50 - across + '%'
+  else line.style.left = 50 + across + '%'
+  line.style.top = 50 - ((y / CANVAS) * 1600) / 9 + '%'
+  line.style.fontSize = (size / CANVAS) * 100 + 'cqw'
+  if (complete) line.append(...parts.map((part) => coloured(named(part.text), part.colour)))
+  else line.classList.toggle('smooth', style === 'smooth')
+  return line
+}
+// A piece of a subtitle in the colour the script gives it.
+function coloured(text, colour) {
+  const piece = element('span', text)
+  if (colour) piece.style.color = colour
+  return piece
+}
+async function playTimeline(timeline, ticket) {
+  const area = $('captions'),
+    scene = state.bg,
+    options = liveOptions
+  playing = ticket
+  for (const action of timeline.actions) {
+    if (action.anim) {
+      if (!(await finishTalk(ticket))) return
+      if (!prefs.reduce) await window.live?.show(scene, action.anim, options)
+    }
+    if (ticket !== frameId) return
+    if (action.music !== undefined) music(action.music)
+    if (action.sound && prefs.effects > 0) play(fx, 'effects/' + action.sound)
+    if (action.picture) paintBackground(flashes.get(action.picture))
+    if (action.camera) aim(action.camera, action.pan)
+    if (action.shake) shake()
+    if (action.weather && !prefs.reduce) window.weather?.show(action.weather, blowing, onAir())
+    if (action.clear) area.replaceChildren()
+    if (action.subtitle) {
+      const { parts, style } = action.subtitle,
+        line = caption(action.subtitle)
+      area.append(line)
+      if (action.voice) play(voice, action.voice)
+      for (const part of parts) {
+        if (part.wait && !(await sleep(part.wait, ticket))) return
+        const text = named(part.text), // Spaces next to a pause stay.
+          piece = coloured('', part.colour)
+        line.append(piece)
+        if (style) {
+          piece.textContent = text
+          continue
+        }
+        const type = (gone) => (piece.textContent = text.slice(0, gone / typeDelay))
+        if (text && !(await sleep(text.length * typeDelay, ticket, type))) return
+      }
+    }
+    if (action.subtitle?.style === 'smooth' && !(await sleep(SURFACING, ticket))) return
+    if (action.wait && !(await sleep(action.wait, ticket))) return
+  }
+  if (!(await finishTalk(ticket))) return
+  playing = 0
+  advance()
+}
+// What the effects over a picture need to know. They grow with it when the camera comes closer, but always about the
+// middle of the screen. Measured from a recording.
+const blowing = () => {
+  const picture = $('background')
+  const zoom =
+    picture.dataset.shape < 16 / 9
+      ? (picture.getBoundingClientRect().width / $('scenery').getBoundingClientRect().width) * VISIBLE
+      : 1
+  return { volume: Number(prefs.effects), zoom: zoom || 1, still: prefs.reduce }
+}
+// Whether someone on screen is seen over the radio.
+// Flashes and flickering are left out for those who want less motion.
+const setOff = (view = state) =>
+  prefs.reduce || state.anim ? [] : [...Object.values(view.cast).flatMap(({ mark }) => mark ?? []), ...(view.marks ?? [])]
+// Where the characters stand, for their emotes.
+const spots = (view = state) =>
+  Object.fromEntries(
+    [...Object.entries(view.leaving ?? {}), ...Object.entries(view.cast)].map(([slot, { position = Number(slot), close, enters, exit, goes, action }]) => [
+      slot,
+      {
+        place: PLACES[position - 1] ?? 0,
+        scale: close ? CLOSER : 1,
+        from: SLIDES[enters]?.[slot - 1],
+        to: goes ? undefined : SLIDES[exit]?.[slot - 1],
+        motion: goes && exit ? '' : window.motions.has(exit) ? exit : action,
+      },
+    ]),
+  )
+// Nothing over the picture any more.
+function calm() {
+  window.emotes?.clear()
+  window.weather?.show([])
+  window.weather?.burst([], undefined, true)
+}
+const onAir = () => !state.anim && [state.cast, state.leaving ?? {}].some((group) => Object.values(group).some((actor) => actor.radio))
+let zoom = 1 // How much closer the animated scene on screen is shown.
+const liveOptions = () => ({
+  zoom,
+  language: prefs.language,
+  volume: Number(prefs.voice),
+  // A line with its own recording takes priority over the scene's voice.
+  muted: !voice.paused,
+})
 function options(text) {
   if (!/^\s*\[n?s\d*\]/i.test(text) && !text?.includes('[as1]')) return []
   return [...text.matchAll(/\[[na]?s(\d*)\]\s*([\s\S]*?)(?=\[[na]?s\d*\]|$)/gi)].map((m) => ({
@@ -563,7 +1098,7 @@ function snapshot(done = false) {
   })
   save('last', current.id)
 }
-function storySteps(groups, battle) {
+function storySteps(groups, { battle, groups: ids }) {
   const sequence = []
   battleAt = -1
   for (let i = 0; i <= groups.length; i++) {
@@ -577,13 +1112,12 @@ function storySteps(groups, battle) {
         { battle: true, result: true, text: battle.defeat ? 'Defeat' : 'Victory', wait: 3800 },
       )
     }
-    if (i < groups.length) sequence.push({ reset: true }, ...groups[i])
+    if (i < groups.length) sequence.push({ reset: true, group: Number(ids[i]) }, ...groups[i])
   }
   return sequence
 }
 
 async function openStory(ep, resume = false) {
-  lobby.close()
   const origin =
     isRelationship(ep) && thread?.book === ep.book ? { id: thread.id, view: chatView } : null
   $('modal').close()
@@ -601,7 +1135,11 @@ async function openStory(ep, resume = false) {
     throw error
   }
   if (ticket !== request) return
-  steps = storySteps(parts, ep.battle)
+  window.live?.hide()
+  calm()
+  window.emotes?.load()
+  $('background').style.backgroundImage = 'none' // Not the picture the last story ended on.
+  steps = storySteps(parts, ep)
   current = ep
   storyOrigin = origin
   $('exit').textContent = origin ? '‹ MomoTalk' : '‹ Library'
@@ -625,8 +1163,15 @@ async function openStory(ep, resume = false) {
     const answer = options(steps[state.at].text).length ? saved.answers[choice++] : undefined
     advance(answer, true)
   }
-  if (state.at >= steps.length) finish()
-  else await render()
+  if (state.at >= steps.length) return finish()
+  // As in the game, an animated scene cannot be resumed partway: go back to where it begins.
+  const start = sceneStart(history.length - 1)
+  if (start < history.length - 1) {
+    history.length = start + 1
+    delete history[start].answer
+    state = structuredClone(history[start])
+  }
+  await render()
 }
 function presentationReady() {
   presenting = false
@@ -635,15 +1180,20 @@ function presentationReady() {
 function stopTimer() {
   clearTimeout(timer)
 }
-function stopMedia() {
-  lobby.pause()
+// Going on within a passage that plays by itself keeps its subtitles and voice until something replaces them.
+function stopMedia(keep = false, passing = false) {
   stopTimer()
+  playing = 0
+  if (!keep) late = 0
+  if (!keep) $('captions').replaceChildren()
+  $('veil').style.opacity = $('former').style.opacity = 0
+  hurried = false
   clearInterval(typing)
   typing = null
-  clearTimeout(locationTimer)
+  if (!passing) clearTimeout(locationTimer)
   voice.onended = null
-  fx.pause()
-  voice.pause()
+  if (!passing) fx.pause()
+  if (!keep) voice.pause()
   sound.pause()
   $('film').pause()
   $('film').hidden = true
@@ -658,9 +1208,20 @@ function music(path) {
   bgm.pause()
   if (path && path !== 'mute.ogg') play(bgm, 'music/' + path)
 }
+// Whether the next beat would cut off the animation that is speaking now.
+function leavesAnimation() {
+  for (let i = state.at + 1; i < steps.length; i++) {
+    const s = steps[i]
+    if (s.reset) break
+    if (s.branch && s.branch !== state.branch) continue
+    if (s.bg) return s.bg !== state.bg || (s.anim || '') !== state.anim
+    if (s.text) return false
+  }
+  return true
+}
 function schedule() {
   stopTimer()
-  if (!current || presenting || $('modal').open || typing || !$('choices').hidden || !$('film').hidden)
+  if (!current || presenting || state.timeline || $('modal').open || typing || !$('choices').hidden || !$('film').hidden)
     return
   const s = steps[state.at]
   if (!s) return
@@ -670,19 +1231,66 @@ function schedule() {
       if (s.result) $('stage').classList.remove('clean')
       advance()
     }, s.wait)
-  } else if (!s.text || auto) {
+    return
+  }
+  // A line on a plain picture that continues a scene playing by itself does not wait for the reader either.
+  const rolling = state.rolling && s.timed
+  if (!s.text || auto || rolling) {
+    const proceed = () => {
+      if (voice.paused || voice.ended || (state.cinema && !s.text)) next(true)
+      else
+        voice.onended = () => {
+          if ((auto || rolling) && !$('modal').open) next(true)
+        }
+    }
     timer = setTimeout(
       () => {
-        if (voice.paused || voice.ended || lobby.continues) next()
-        else
-          voice.onended = () => {
-            if ((!s.text || auto) && !$('modal').open) next()
-          }
+        const left = auto && leavesAnimation() ? talking() : 0
+        if (left > 0) timer = setTimeout(proceed, left)
+        else proceed()
       },
-      lobby.delay ?? (!s.text ? Math.min(s.wait, 2000) : Math.max(1450, display(s.text).length * 27)),
+      !s.text
+        ? resting(state)
+        : Math.max(1450, display(s.text).length * 27, rolling ? Math.max(1900, pauseAfter(state.at)) : 0),
     )
   }
 }
+// Characters appear out of black and leave into it, evenly in linear light.
+const FADING = 700
+function fadeActor(img, leaves, from = 0) {
+  if (img.classList.contains('black') && !leaves) return
+  const white = img.classList.contains('white')
+  const own = img.classList.contains('black') ? 0 : img.classList.contains('dim') && !white ? DIMMED : 1
+  const shades = Array.from({ length: 21 }, (_, i) => {
+    const light = (1 - Math.cos((Math.PI * i) / 20)) / 2
+    const shade = light <= 0.0031308 ? light * 12.92 : 1.055 * light ** (1 / 2.4) - 0.055
+    const left = (own * shade).toFixed(4)
+    return { filter: white ? `brightness(0) invert(${left}) url('#linear')` : `brightness(${left})` }
+  })
+  const fading = img.animate(leaves ? shades.reverse() : shades, { duration: FADING, id: 'fade', fill: leaves ? 'forwards' : 'none' })
+  fading.currentTime = from
+  if (leaves) fading.onfinish = () => img.remove()
+}
+// Or they slide in from the side and out to it. Where that begins and ends for each place is set in the game's own
+// screen, as are the time and the easing, which moves from place to place share (see #cast img in style.css).
+const SLIDES = {
+  al: [3500, 3200, 2331, 3000, 3000],
+  ar: [-2500, -2333, -3000, -3000, -3000],
+  dl: [-3000, -3000, -3000, -3000, -3000],
+  dr: [3500, 3200, 3000, 3200, 3200],
+}
+const across = (x) => 50 + (x + ASIDE) / 29.6 + '%'
+function slideActor(img, way, leaves) {
+  const left = across(SLIDES[way][img.dataset.slot - 1] ?? 0)
+  const sliding = img.animate(leaves ? { left: [getComputedStyle(img).left, left] } : { left: [left, img.style.left] }, {
+    duration: 600,
+    easing: 'cubic-bezier(0.3333, 0.6667, 0.6667, 1)',
+    id: 'slide',
+    fill: leaves ? 'forwards' : 'none',
+  })
+  if (leaves) sliding.onfinish = () => img.remove()
+}
+const DIMMED = 2 / 3 // As in style.css.
 function commitCast(actors) {
   const cast = $('cast')
   const keep = new Set()
@@ -690,16 +1298,15 @@ function commitCast(actors) {
     const previous = [...cast.children].find(
       (img) => img.dataset.slot === fresh.dataset.slot && img.dataset.model === fresh.dataset.model,
     )
+    // Already gone by the end of a pause.
+    if (fresh.dataset.leaves && fresh.dataset.goes && !previous?.dataset.leaves) continue
     const img = previous?.src === fresh.src ? previous : fresh
     const target = fresh.style.left
+    const running = (kind) => previous?.getAnimations().find(({ id, playState }) => id === kind && playState === 'running')
+    const under = running('fade'),
+      moving = running('motion')
     if (img === previous) {
-      if (
-        ['greeting', 'jump', 'hophop', 'shake', 'stiff'].some((name) => fresh.classList.contains(name))
-      ) {
-        // Restart a repeated action even if the previous instance has finished.
-        img.style.animation = 'none'
-        img.getBoundingClientRect()
-      }
+      if (!fresh.dataset.goes) under?.cancel()
       img.className = fresh.className
       img.style.cssText = fresh.style.cssText
     } else if (previous) {
@@ -710,6 +1317,25 @@ function commitCast(actors) {
       fresh.getBoundingClientRect()
       fresh.style.left = target
     } else cast.append(img)
+    const { leaves, enters, goes, motion } = fresh.dataset
+    if (motion) {
+      moving?.cancel()
+      window.motions.play(img, motion)
+      img.dataset.motion = motion
+    } else if (moving && img !== previous) {
+      // A new expression does not cut a motion short.
+      window.motions.play(img, previous.dataset.motion, { from: moving.currentTime })
+      img.dataset.motion = previous.dataset.motion
+    }
+    if (leaves) {
+      if (!img.dataset.leaves || !goes) {
+        if (SLIDES[leaves]) slideActor(img, leaves, true)
+        else if (window.motions.has(leaves)) window.motions.play(img, leaves, { keep: true }).onfinish = () => img.remove()
+        else fadeActor(img, true)
+      }
+      img.dataset.leaves = leaves
+    } else if (enters) SLIDES[enters] ? slideActor(img, enters, false) : fadeActor(img, false)
+    else if (under && img !== previous && fresh.dataset.goes) fadeActor(img, false, under.currentTime)
     keep.add(img)
   }
   for (const img of [...cast.children]) if (!keep.has(img)) img.remove()
@@ -726,9 +1352,8 @@ function upcomingAssets() {
   preview.popup = ''
   for (const actor of Object.values(preview.cast)) actor.close = false
   const assets = new Set()
-  let count = 0,
-    changed = false
-  const height = $('stage').clientHeight * 1.15556
+  let count = 0
+  const height = $('stage').clientHeight * TALL
   for (let i = state.at + 1; i < steps.length && count < 3; i++) {
     const step = steps[i]
     if (step.reset) {
@@ -744,34 +1369,21 @@ function upcomingAssets() {
       continue
     }
     if (step.bg) {
-      changed = preview.bg !== step.bg
       preview.bg = step.bg
-      if (step.lobbyAnimation && isRelationship(current) && !state.lobby && !prefs.reduce)
-        lobby.prepare(step.bg.slice(0, -5))
     }
     if (step.popup) preview.popup = step.popup
-    for (const command of step.cues || []) cue(command, preview)
+    direct(step, preview)
     if (step.type === 'place') continue
-    if (
-      !step.text &&
-      !(
-        step.wait >= 750 &&
-        changed &&
-        preview.bg !== 'bg_black.jpg' &&
-        !Object.keys(preview.cast).length
-      )
-    )
-      continue
+    if (!step.text && !pauses(i, preview)) continue
     assets.add('/images/' + preview.bg)
     if (preview.popup) assets.add('/images/' + preview.popup)
     for (const actor of Object.values(preview.cast)) {
       const face = /^[a-zA-Z0-9_-]+$/.test(actor.face) ? actor.face : '01'
-      assets.add(portraitSource(actor.model, face, height * (actor.close ? 1.13 : 1)))
+      assets.add(portraitSource(actor.model, face, height * (actor.close ? CLOSER : 1)))
       actor.close = false
     }
-    count++
+    if (step.text || step.bg) count++
     preview.popup = ''
-    changed = false
     // Future commands depend on the response. Continue warming after it is chosen.
     if (options(step.text).length) break
   }
@@ -811,50 +1423,75 @@ function preloadNext(stamp) {
     }
   }, 0)
 }
-async function render() {
-  stopMedia()
+// The pictures of the characters on screen.
+function figures({ cast, leaving }) {
+  const gone = prefs.reduce ? {} : (leaving ?? {})
+  return [...Object.entries(gone), ...Object.entries(cast)].map(([slot, a]) => {
+    const face = /^[a-zA-Z0-9_-]+$/.test(a.face) ? a.face : '01'
+    const img = element('img')
+    img.alt = ''
+    img.dataset.slot = slot
+    if (a.action && !prefs.reduce) img.dataset.motion = a.action
+    portrait(img, a.model, face, $('stage').clientHeight * TALL * (a.close ? CLOSER : 1))
+    const place = (a.position ?? Number(slot)) - 1
+    img.style.left = across(PLACES[place])
+    // Whoever was named later in the script stands in front, or else whoever is nearer to the middle.
+    img.style.zIndex = String((a.depth || 0) * 10 + ([1, 3, 5, 4, 2][place] ?? 1))
+    img.classList.toggle('dim', !!a.dim)
+    img.classList.toggle('black', !!a.black)
+    img.classList.toggle('white', !!a.white)
+    img.classList.toggle('radio', !!a.radio)
+    img.classList.toggle('closeup', !!a.close)
+    if (a.goes) img.dataset.goes = 1
+    if (gone[slot] === a) img.dataset.leaves = a.exit
+    else if (a.enters && !prefs.reduce) img.dataset.enters = a.enters
+    return img
+  })
+}
+async function render(fade = null, onward = false, passing = false, first = null) {
+  stopMedia(onward, passing)
   const stamp = ++frameId
-  const s = steps[state.at],
-    view = history.at(-1)
+  // A timed sequence shows no dialogue box; playTimeline draws its subtitles.
+  const s = state.timeline ? {} : steps[state.at],
+    view = history.at(-1),
+    said = !s?.text && state.said !== undefined ? steps[state.said] : null
   if (!s) return
   presenting = true
   $('stage').setAttribute('aria-busy', 'true')
-  const actors = []
-  for (let [slot, a] of Object.entries(state.cast)) {
-    const face = /^[a-zA-Z0-9_-]+$/.test(a.face) ? a.face : '01'
-    const img = element('img', '', a.action)
-    img.alt = ''
-    img.dataset.slot = slot
-    portrait(img, a.model, face, $('stage').clientHeight * 1.15556 * (a.close ? 1.13 : 1))
-    img.style.left = 50 + ((a.position ?? Number(slot)) - 3) * 14.2 + '%'
-    img.style.zIndex = String(slot == s.speaker ? 2 : 1)
-    img.classList.toggle('dim', !!s.speaker && slot != s.speaker)
-    img.classList.toggle('black', !!a.black)
-    img.classList.toggle('closeup', !!a.close)
-    actors.push(img)
-  }
-  const background = image('images/' + state.bg)
+  if (prefs.reduce || !fade) fade = first = null
+  const actors = figures(state),
+    before = first && figures(first)
+  const background = image('images/' + (state.timeline?.bg ?? state.bg))
+  flashes = new Map(
+    (state.timeline?.actions ?? []).flatMap(({ picture }) => (picture ? [[picture, image('images/' + picture)]] : [])),
+  )
   const popup = state.popup ? image('images/' + state.popup) : null
   const badge = s.result && current.battle.badge ? image('images/' + current.battle.badge) : null
-  const animation = state.lobby && !prefs.reduce ? lobby.prepare(state.lobby.model) : null
-  await Promise.allSettled([
+  const loaded = Promise.allSettled([
     storyFonts,
-    animation,
     badge?.decode(),
-    ...[...actors, background, ...(popup ? [popup] : [])].map((img) => img.decode()),
+    ...[...actors, ...(before ?? []), background, ...flashes.values(), ...(popup ? [popup] : [])].map((img) => img.decode()),
   ])
+  // Music changes as soon as the fade begins.
+  if (fade && !videos[s.video]) music(state.timeline?.music ?? state.music)
+  if (fade && !fade.cross && !(await veil(true, fade, fade.out, stamp))) return
+  await loaded
   if (stamp !== frameId || !current || state.at !== view.at) return
   // Commit the prepared visuals, motion, audio and text in one browser frame.
   // Image rendering or LAN transfer latency can delay the beat, never its
   // character update relative to dialogue that has already started.
-  commitCast(actors)
-  presentationReady()
+  commitCast(before ?? actors)
+  if (!fade) presentationReady()
   snapshot()
   $('back').disabled = history.length < 2
   $('progress').value = (state.at + 1) / steps.length
   $('battle').hidden = !s.battle
   if (s.battle) {
-    lobby.close()
+    // Nothing of the scene before it stays, and the curtain it may have ended on lifts at once.
+    window.live?.hide()
+    calm()
+    $('veil').style.opacity = $('former').style.opacity = 0
+    presentationReady()
     $('dialogue').hidden = $('choices').hidden = $('popup').hidden = $('location').hidden = true
     $('battleText').textContent = steps[battleAt].text
     $('battleResult').replaceChildren()
@@ -869,25 +1506,71 @@ async function render() {
     preloadNext(stamp)
     return
   }
-  $('background').style.backgroundImage = 'url("' + background.src + '")'
-  if (animation) lobby.show(state.lobby, s)
-  else if (lobby.active || prefs.reduce) lobby.close()
+  if (fade?.cross) {
+    // As it was, wherever the camera had got to.
+    const old = $('background'),
+      image = $('former').firstElementChild
+    image.style.cssText = old.style.cssText
+    image.style.transform = getComputedStyle(old).transform
+    image.picture = old.picture
+    $('former').style.opacity = 1
+  }
+  paintBackground(background)
+  if (actors.some((img) => img.classList.contains('white'))) blendWhite()
+  aim(state.view ?? state.camera, state.pan)
+  const opened = first ?? state
+  if (opened.shake) shake()
+  window.weather?.show(prefs.reduce ? [] : (state.timeline?.weather ?? state.weather ?? []), blowing, onAir())
+  const react = (view) => {
+    window.weather?.burst(setOff(view), blowing, prefs.reduce || !!state.anim)
+    window.emotes?.show(view.emotes ?? [], spots(view), { volume: Number(prefs.effects), still: prefs.reduce })
+  }
+  react(opened)
+  $('captions').replaceChildren(...(state.timeline?.captions ?? state.captions).map((line) => caption(line, true)))
+  if (prefs.reduce) window.live?.hide()
+  else {
+    if (state.timeline && state.timeline.anim !== RESTING) window.live?.restart()
+  }
+  zoom = state.zoom || 1
+  const shown = prefs.reduce
+    ? null
+    : window.live?.show(state.bg, state.timeline?.anim ?? state.anim, liveOptions)
   $('popup').hidden = !state.popup
   if (state.popup) $('popup').src = '/images/' + state.popup
-  $('location').hidden = !view.place
-  $('location').textContent = display(view.place)
-  locationTimer = setTimeout(() => ($('location').hidden = true), 2600)
+  if (view.place || !passing) {
+    clearTimeout(locationTimer)
+    $('location').hidden = !view.place
+    $('location').textContent = display(view.place)
+    locationTimer = setTimeout(() => ($('location').hidden = true), 2600)
+  }
   const film = videos[s.video]
   if (film) {
     music('')
     $('film').hidden = false
     play($('film'), 'video/' + film[0])
     if (film[1]) play(sound, 'video/' + film[1])
-  } else music(state.music)
-  if (state.effect && prefs.effects > 0) play(fx, 'effects/' + state.effect)
-  const clip = { kr: s.korean, jp: s.japanese, both: s.japanese || s.korean }[prefs.language]
-  if (clip) play(voice, clip)
-  const text = display(s.text)
+  } else music(state.timeline?.music ?? state.music)
+  if (opened.effect && prefs.effects > 0) play(fx, 'effects/' + opened.effect)
+  if (fade) {
+    // Text and pauses begin only once the new picture is fully there.
+    $('dialogue').hidden = $('choices').hidden = true
+    await Promise.resolve(shown).catch(() => {})
+    if (stamp !== frameId) return
+    if (!(await (fade.cross ? melt(fade, fade.out, stamp) : veil(false, fade, fade.in, stamp)))) return
+    if (first) {
+      commitCast(actors)
+      react(state)
+      if (state.shake && !first.shake) shake()
+      if (state.effect && state.effect !== first.effect && prefs.effects > 0) play(fx, 'effects/' + state.effect)
+    }
+    presentationReady()
+  }
+  const clip = spoken(s)
+  if (clip) {
+    window.live?.hush()
+    play(voice, clip)
+  }
+  const text = display((said ?? s).text)
   const choices = options(text)
   $('choices').hidden = !choices.length
   $('choices').replaceChildren(...choices.map((c) => button(c.text, () => advance(c))))
@@ -897,13 +1580,16 @@ async function render() {
     ['title', 'next'].includes(s.type) || (s.type === 'caption' && !state.bg.endsWith('.webp'))
   $('dialogue').classList.toggle('center', centered)
   $('dialogue').dataset.type = s.type || ''
+  $('dialogue').classList.toggle('smooth', centered && s.timed?.style === 'smooth')
   const parts = centered && s.type !== 'caption' ? text.split(';') : [text]
-  $('speaker').textContent = parts.length > 1 ? parts.shift() : display(s.name)
-  $('club').textContent = display(s.club)
+  $('speaker').textContent = parts.length > 1 ? parts.shift() : display((said ?? s).name)
+  $('club').textContent = display((said ?? s).club)
   const line = $('line'),
     full = parts.join(';')
   line.style.fontSize = ''
   line.textContent = full
+  if (centered && s.timed?.parts.some((part) => part.colour))
+    line.replaceChildren(...s.timed.parts.map((part) => coloured(named(part.text), part.colour)))
   if (!centered && !choices.length && text) {
     const style = getComputedStyle(line)
     const limit = parseFloat(style.maxHeight)
@@ -914,7 +1600,7 @@ async function render() {
       line.style.fontSize = (size / $('stage').clientWidth) * 100 + 'cqw'
     }
   }
-  if (!centered && !choices.length && text && Number(prefs.speed) > 0 && !prefs.reduce) {
+  if (!centered && !choices.length && text && !said && Number(prefs.speed) > 0 && !prefs.reduce) {
     let n = 0
     line.textContent = ''
     typing = setInterval(() => {
@@ -928,9 +1614,47 @@ async function render() {
   }
   schedule()
   preloadNext(stamp)
+  if (state.timeline) {
+    const timeline = state.timeline
+    // Start the clock only once the rig is on screen.
+    await Promise.resolve(shown).catch((error) => console.warn('Animated scene unavailable', error))
+    if (stamp === frameId && current) playTimeline(timeline, stamp)
+  }
 }
-function next() {
-  if (!current || presenting || $('modal').open) return
+// Whether this passes by itself, without a line.
+const silent = (view) => !view.timeline && !steps[view.at].text && !steps[view.at].video
+// The same within an animated scene, where the reader cannot hurry it either.
+const moment = (view) => !!view.anim && !prefs.reduce && silent(view)
+// How long a silent beat stays. Scripts also fade from white to white, or from black to black, to stay there longer.
+// If a line or a pause follows, that beat draws the fade itself.
+function resting(view) {
+  const { wait = 0 } = steps[view.at]
+  let ms = 0
+  if (!['bg_white.jpg', 'bg_black.jpg'].includes(view.bg)) return wait
+  for (let i = view.at + 1; i < steps.length; i++) {
+    const s = steps[i]
+    if (s.branch && s.branch !== view.branch) continue
+    if (s.bg && s.bg !== view.bg) return wait + ms
+    if (s.reset || s.text || s.video || s.wait) return wait
+    if (s.bg && s.fade) ms += s.fade.out + s.fade.in
+  }
+  return wait
+}
+// The script's pauses between a line and whatever comes next.
+function pauseAfter(at) {
+  let sum = 0
+  for (const part of steps[at].timed?.parts || []) sum += part.wait || 0
+  for (let i = at + 1; i < steps.length; i++) {
+    const s = steps[i]
+    if (s.branch && s.branch !== state.branch) continue
+    if (s.reset || s.text || s.bg || s.video) break
+    sum += s.wait || 0
+  }
+  return sum
+}
+function next(due = false) {
+  if (presenting) hurried = true
+  if (!current || presenting || $('modal').open || state.at >= steps.length) return
   if ($('stage').classList.contains('clean')) {
     $('stage').classList.remove('clean')
     return
@@ -942,10 +1666,25 @@ function next() {
     schedule()
     return
   }
-  if ($('choices').hidden) advance()
+  // Animated scenes and films move on by themselves, and must not be skipped while they load either.
+  if (state.timeline ? state.anim || state.cinema : !due && moment(state)) return
+  if ($('choices').hidden) advance(undefined, false, !due && silent(state))
+}
+// Where the animated scene around this point of the history begins.
+function sceneStart(index) {
+  const { bg, anim } = history[index]
+  while (index > 0 && anim && history[index - 1].anim && history[index - 1].bg === bg) index--
+  return index
 }
 function seek(index) {
   if (index < 0) return
+  // Scenes that play by themselves start over, opening included. Others go back line by line.
+  const start = sceneStart(index)
+  if (history[start].anim && history[start].timeline) {
+    index = start
+    window.live?.hide()
+    if (!prefs.reduce) window.live?.cover()
+  }
   history.length = index + 1
   delete history.at(-1).answer
   state = structuredClone(history.at(-1))
@@ -953,8 +1692,13 @@ function seek(index) {
   render()
   state.place = ''
 }
+// To the line before this one. Moments without a line would only play forward again.
+function back() {
+  let index = history.length - 2
+  while (index > 0 && silent(history[index])) index--
+  seek(index)
+}
 async function exit() {
-  lobby.close()
   const origin = storyOrigin
   const completed = current && read(current.id, null)?.done
   stopMedia()
@@ -962,6 +1706,8 @@ async function exit() {
   music('')
   current = null
   storyOrigin = null
+  window.live?.hide()
+  calm()
   ++frameId
   ++request
   presentationReady()
@@ -983,7 +1729,6 @@ async function exit() {
   $('episodes').scrollTop = pos
 }
 function finish() {
-  lobby.close()
   stopMedia()
   stopPreloading()
   ++frameId
@@ -1004,12 +1749,12 @@ function finish() {
     button('Back to library', exit),
   )
 }
-$('film').onended = next
+$('film').onended = () => next()
 $('stage').onclick = (e) => {
   if (!e.target.closest('button')) next()
 }
 $('exit').onclick = exit
-$('back').onclick = () => seek(history.length - 2)
+$('back').onclick = back
 $('hide').onclick = () => $('stage').classList.toggle('clean')
 $('auto').onclick = () => {
   auto = !auto
@@ -1019,7 +1764,11 @@ $('auto').onclick = () => {
 $('log').onclick = () => {
   const area = modal('Story log')
   history.forEach((v, i) => {
-    const s = steps[v.at]
+    let s = steps[v.at]
+    if (v.timeline) {
+      const lines = v.timeline.actions.filter((a) => a.subtitle)
+      s = { text: lines.map((a) => a.subtitle.parts.map((p) => p.text || '').join('')).join('\n') }
+    }
     if (!s.text) return
     const item = button(display(v.answer?.text || s.text), () => seek(i), 'history')
     if (s.name) item.prepend(element('b', s.name + '  '))
@@ -1036,9 +1785,10 @@ document.addEventListener('keydown', (e) => {
   }
   if ([' ', 'ArrowRight', 'Enter'].includes(e.key)) {
     e.preventDefault()
-    next()
+    // Holding the key runs through ordinary text, but not through an animated scene.
+    if (!(e.repeat && state.anim)) next()
   }
-  if (e.key === 'ArrowLeft') seek(history.length - 2)
+  if (e.key === 'ArrowLeft') back()
   if (e.key === 'Escape') exit()
   if (e.key.toLowerCase() === 'h') $('hide').click()
 })

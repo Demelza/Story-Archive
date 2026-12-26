@@ -282,6 +282,8 @@ nav .selected {
   position: absolute;
   top: -41%;
   height: 280%;
+  aspect-ratio: 16 / 13;
+  object-fit: cover; /* Some characters' pictures are wider. */
   right: -11%;
   pointer-events: none;
 }
@@ -447,11 +449,18 @@ select {
   touch-action: none;
   cursor: default;
 }
-#stage.memo > :not(#background, #lobby) {
+#stage.memo > :not(#scenery, #live) {
   display: none;
 }
-#stage.memo > #background {
+#stage.memo > #scenery {
   pointer-events: none;
+}
+/* Wherever the camera of the last story had left it. */
+#stage.memo #background {
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  transform: none !important;
 }
 #reader {
   display: grid;
@@ -475,8 +484,8 @@ select {
   cursor: pointer;
   background: black;
 }
-#background,
-#lobby,
+#scenery,
+#live,
 #cast,
 #film {
   position: absolute;
@@ -485,53 +494,63 @@ select {
   height: 100%;
   background: center/cover;
 }
-#lobby {
-  pointer-events: none;
-}
 #film {
   background: black;
   z-index: 3;
 }
 #cast img {
   position: absolute;
-  height: 115.556%;
-  top: -9%;
+  /* From the game's own screen, 2960 units wide: scale 1.11, feet 880 units below the middle. The art is 1664 high. */
+  height: 111.044%;
+  top: -8.139%;
   translate: -50% 0;
-  transition:
-    left 0.25s,
-    filter 0.23s;
+  /* The character's place, halfway up the screen. */
+  transform-origin: calc(50% + 1.116cqw) 52.356%;
+  /* The game's own move from place to place, slowing down evenly. */
+  transition: left 0.6s cubic-bezier(0.3333, 0.6667, 0.6667, 1);
   pointer-events: none;
 }
 #cast .dim {
-  filter: brightness(0.59);
+  /* Measured from recordings: 170 of 255. */
+  filter: brightness(0.6667);
 }
 #cast .black {
   filter: brightness(0);
 }
+/* White silhouettes stay white whoever speaks. */
+#cast .white {
+  filter: brightness(0) invert(1) url('#linear');
+}
+/* Drawn by weather.js instead, once it runs. */
+#cast.airing .radio {
+  visibility: hidden;
+}
+/* 1.4 times as large about the character's place and 195 units down, which is the same as growing from this point. */
 #cast .closeup {
-  scale: 1.13;
-  transform-origin: 50% 30%;
+  scale: 1.4;
+  transform-origin: calc(50% + 1.116cqw) 25.99%;
 }
-.greeting,
-.jump,
-.hophop {
-  animation: hop 0.32s ease;
+/* Beside the characters' heads, see emotes.js. */
+#emotes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
-.hophop {
-  animation-iteration-count: 2;
+#emotes div {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  transition: left 0.6s cubic-bezier(0.3333, 0.6667, 0.6667, 1);
 }
-.shake,
-.stiff {
-  animation: shake 0.12s 3;
+#emotes img {
+  position: absolute;
+  max-width: none;
 }
 @keyframes hop {
   50% {
     transform: translateY(-3%);
-  }
-}
-@keyframes shake {
-  50% {
-    transform: translateX(1%);
   }
 }
 @keyframes appear {
@@ -1014,4 +1033,95 @@ dialog::backdrop {
   padding: 1.4cqw;
   background: #112946d9;
   border-radius: 6px;
+}
+/* Timed subtitles sit directly on the animation, with no backdrop. */
+#captions p.middle {
+  right: auto;
+  width: max-content;
+  max-width: 94%;
+  translate: -50% calc(-50% - 0.155em);
+  text-align: center;
+}
+#captions p.right {
+  left: 3%;
+  translate: 0 -0.198em;
+  text-align: right;
+}
+#captions .smooth,
+#dialogue.smooth #line {
+  animation: surface 1.8s ease-in-out both;
+}
+@keyframes surface {
+  from {
+    opacity: 0;
+  }
+}
+#captions p {
+  position: absolute;
+  right: 3%;
+  /* Letters sit a little higher in their line than in a browser. Measured from recordings. */
+  translate: -0.15cqw -0.198em;
+  line-height: 1.285;
+  white-space: pre-wrap;
+  pointer-events: none;
+  text-shadow:
+    0 0 var(--story-outline) #000,
+    0 0 var(--story-outline) #000,
+    0 var(--story-outline) var(--story-outline) #000;
+}
+/* The picture itself, larger than the stage and moved about by the camera (see aim). */
+#background,
+#former div {
+  position: absolute;
+  inset: 0;
+  background: center/cover;
+}
+/* The picture that is melting away. */
+#former {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+/* Rain, dust and the like, before the characters and before the dialogue. */
+#weather,
+#downpour,
+#glare,
+#tint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#downpour,
+#glare,
+#tint {
+  z-index: 3;
+}
+/* Light can only be added to what lies below, so the text stays readable. */
+#glare {
+  mix-blend-mode: screen;
+}
+#tint {
+  mix-blend-mode: multiply;
+}
+/* Fades cover everything but the controls. */
+#veil {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+/* 5000 of the units of which the screen is 2973 wide. */
+#veil.sheet {
+  inset: 0 -34.09%;
+}
+#flash {
+  position: absolute;
+  inset: 0;
+  background: white;
+  opacity: 0;
+  pointer-events: none;
 }

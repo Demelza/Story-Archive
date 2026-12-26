@@ -160,15 +160,18 @@ def main(argv=None):
     mode.add_argument('--fonts-only', action='store_true', help='Import the story fonts and rebuild, keeping the existing library')
     mode.add_argument('--interactions-only', action='store_true', help='Add MemoLobbies to an existing animated lobby import')
     mode.add_argument('--battles-only', action='store_true', help='Add battle interludes to an existing library')
+    mode.add_argument('--live2d-only', action='store_true', help='Import the animated scenes and rebuild, keeping the existing library')
     parser.add_argument('--table-key', help='Override the table format key for another compatible game build')
     args = parser.parse_args(argv)
     if platform.system() not in ('Windows', 'Linux') or platform.machine().lower() not in ('x86_64', 'amd64'):
         raise RuntimeError('This installer currently supports Windows x64 and Linux x64.')
-    from importer import locate_resource, import_assets
+    from importer import locate_resource, import_assets, import_live2d
+    if args.live2d_only and not (ROOT/'Assets/library.json').is_file():
+        raise ValueError('--live2d-only requires an existing imported story library. Run the normal installer first.')
     source = None
     if args.fonts_only and not (ROOT/'Assets/library.json').is_file():
         raise ValueError('--fonts-only requires an existing imported story library. Run the normal installer first.')
-    if args.interactions_only and not (ROOT/'Assets/lobbies/voices.json').is_file():
+    if args.interactions_only and not (ROOT/'Assets/live/index.json').is_file():
         raise ValueError('--interactions-only requires animated lobby assets. Run the normal installer first.')
     if args.battles_only and not (ROOT/'Assets/library.json').is_file():
         raise ValueError('--battles-only requires an existing imported story library. Run the normal installer first.')
@@ -225,6 +228,8 @@ def main(argv=None):
         elif args.fonts_only or args.interactions_only:
             script = 'fonts.py' if args.fonts_only else 'interactions.py'
             run([python, ROOT/'import'/script], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
+        elif args.live2d_only:
+            import_live2d(ROOT, source, python, node, dotnet, args.table_key)
         else:
             import_assets(ROOT, source, python, node, dotnet, args.table_key)
     print('Setup complete. Start with '+('run.bat' if WINDOWS else './run.sh'), flush=True)

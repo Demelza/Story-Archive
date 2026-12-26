@@ -38,7 +38,7 @@ static class BattleIndex
             File.Exists(Path.Combine("Assets", folder, name)) ? name : null;
         // The game's Victory and Defeat BGM IDs refer to the BGM table.
         var tracks = Rows("BGM").Where(r => r.Id(1) is 23 or 27).ToDictionary(
-            r => r.Id(1), r => Asset("music", Path.GetFileName(r.FirstString(3)).ToLowerInvariant() + ".ogg"));
+            r => r.Id(1), r => Asset("music", Path.GetFileName(r.String(3, 0)).ToLowerInvariant() + ".ogg"));
         Battle Make(int boundary, bool defeat, string? opponent) => new(
             boundary, defeat, opponent, Asset("images", defeat ? "battle_lose.png" : "battle_win.png"),
             tracks.GetValueOrDefault(defeat ? 27 : 23), Asset("effects", "se_mgshot_01.wav"));
