@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using static FlatRow;
 
 sealed record Episode(string Id, string Category, string Book, string Chapter, string Title,
-    long[] Groups, string Art, string Icon = "", string? Kind = null);
+    long[] Groups, string Art, string Icon = "", string? Kind = null, Battle? Battle = null);
 sealed record Actor(string Name, string Club, string Model);
 sealed record Cue(int Slot, string Model, string Face, string Action);
 sealed class Step
@@ -278,7 +278,7 @@ sealed class LibraryCompiler
             string label = id switch { < 100 => "Other scenes", < 1000 => "Activities", >= 80000000000 and < 90000000000 or >= 10000000 and < 20000000 => "Event extras", _ => "Additional scenes" };
             Add($"x{id}", "Extras", label, $"Scenes {id / 100000 * 100000}–{id / 100000 * 100000 + 99999}", "", [id]);
         }
-        Write("Assets/library.json", library);
+        BattleIndex.Write(library, Options);
         foreach (var g in library.GroupBy(e => e.Category)) Console.WriteLine($"{g.Key} · {g.Count()}");
         Console.WriteLine($"{available.Count} scenes · {actors.Count} speaker entries · {backgrounds.Count} background entries");
     }

@@ -40,7 +40,7 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         for script in ('extract.py', 'fonts.py', 'portraits.py'):
             run(python, project/'import'/script)
         run(node, project/'import/poses.mjs')
-        for script in ('extras.py', 'videos.py', 'effects.py', 'memories.py'):
+        for script in ('extras.py', 'videos.py', 'effects.py', 'battles.py', 'memories.py'):
             run(python, project/'import'/script)
         run(node, project/'import/poses.mjs', '--memories')
         run(python, project/'import/lobbies.py')

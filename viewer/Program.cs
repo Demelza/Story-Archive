@@ -35,6 +35,11 @@ if (args.Contains("--memories"))
     });
     return;
 }
+if (args.Contains("--battles"))
+{
+    BattleIndex.Refresh();
+    return;
+}
 if (args.Contains("--compile"))
 {
     new LibraryCompiler().Compile();

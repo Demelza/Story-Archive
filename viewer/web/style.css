@@ -547,6 +547,43 @@ select {
   max-width: 75%;
   filter: drop-shadow(0 3px 12px #20354a66);
 }
+#battle {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: black;
+  text-align: center;
+  font-size: 2.45cqw;
+  line-height: 1.4;
+}
+#battleText {
+  position: absolute;
+  top: 44%;
+  width: 100%;
+  padding: 0 8%;
+  transform: translateY(-50%);
+  text-wrap: balance;
+}
+#battleResult {
+  position: absolute;
+  top: 54%;
+  width: 100%;
+  font-size: 4.3cqw;
+  font-weight: bold;
+}
+#battleResult:not(:empty) {
+  animation: reveal-result 0.26s ease-out;
+}
+#battleResult img {
+  width: 21cqw;
+  height: auto;
+}
+@keyframes reveal-result {
+  from {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
 #controls {
   position: absolute;
   top: 3%;

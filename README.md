@@ -24,6 +24,8 @@ If you already have installed Story Archive and would like to update it without 
 
 To refresh the stories and enable animated Memorial Lobbies on an older installation, stop the viewer and run the full installer again with the updated game folder. Allow about 20 GiB of free space during import. The installer verifies the new library and keeps the previous one in `.backups/`.
 
+To add battle interludes to an existing library from the same game version, run `./install.sh --battles-only "/path/to/BlueArchive"` on Linux or `install.bat --battles-only "C:\path\to\BlueArchive"` on Windows. Full installs include them automatically. Battles advance on their own. Click or press Space to reveal the outcome early, then again to continue. Music and sound effects use the reader's volume settings.
+
 ## Copyright
 
 This repo does not host or redistribute any of the game files. It allows anyone to provide a copy of their own game files and read the story of Blue Archive offline. All trademarks belong to their respective owners, and the author of this repo does not mean to infringe on copyright or intellectual property.

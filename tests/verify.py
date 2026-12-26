@@ -29,6 +29,11 @@ lines=messages=0
 for e in episodes:
     for key in ('icon','art'):
         require('covers',e[key])
+    if battle := e.get('battle'):
+        assert 0 <= battle.get('boundary',0) <= len(e['groups']),e['id']
+        assert e['category'] in ('Main Story','Events'),e['id']
+        for key,folder in [('sound','effects'),('badge','images'),('music','music')]:
+            require(folder,battle.get(key))
     if e.get('kind')=='chat' or (e['id'].startswith('t') and not e['groups']):
         rows=read('scenes/'+e['id']+'.json')
         messages+=len(rows)

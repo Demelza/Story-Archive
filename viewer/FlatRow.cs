@@ -25,6 +25,7 @@ sealed class FlatRow
     string StringAt(int p) => p == 0 ? "" : Encoding.UTF8.GetString(data, p + 4, Int(p));
     public long Group(int field) => Position(field) is > 0 and var p ? BitConverter.ToInt64(data, p) : 0;
     public int Id(int field) => Position(field) is > 0 and var p ? Int(p) : 0;
+    public bool Flag(int field) => Position(field) is > 0 and var p && data[p] != 0;
     public string Text(int field) => StringAt(Indirect(Position(field)));
     public string FirstString(int field)
     {

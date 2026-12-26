@@ -86,6 +86,7 @@ let current,
   chatView = 'messages',
   request = 0,
   steps = [],
+  battleAt = -1,
   history = [],
   state,
   auto = false,
@@ -509,6 +510,11 @@ function advance(choice, quiet = false) {
       continue
     }
     if (s.branch && s.branch !== state.branch) continue
+    if (s.battle) {
+      state.cast = {}
+      state.lobby = null
+      state.place = ''
+    }
     if (s.bg) {
       changed = state.bg !== s.bg
       state.bg = s.bg
@@ -550,12 +556,32 @@ function options(text) {
 function snapshot(done = false) {
   save(current.id, {
     at: state.at,
+    battleAt: battleAt >= 0 ? battleAt : undefined,
     done: done || !!read(current.id, null)?.done,
     answers: history.filter((x) => x.answer).map((x) => x.answer),
     origin: storyOrigin,
   })
   save('last', current.id)
 }
+function storySteps(groups, battle) {
+  const sequence = []
+  battleAt = -1
+  for (let i = 0; i <= groups.length; i++) {
+    if (battle && i === (battle.boundary ?? 0)) {
+      battleAt = sequence.length
+      const message = battle.opponent
+        ? 'Your students fought ' + battle.opponent + '.'
+        : 'Your students engaged the enemy.'
+      sequence.push(
+        { battle: true, text: message, sound: battle.sound, wait: 2700 },
+        { battle: true, result: true, text: battle.defeat ? 'Defeat' : 'Victory', wait: 3800 },
+      )
+    }
+    if (i < groups.length) sequence.push({ reset: true }, ...groups[i])
+  }
+  return sequence
+}
+
 async function openStory(ep, resume = false) {
   lobby.close()
   const origin =
@@ -575,7 +601,7 @@ async function openStory(ep, resume = false) {
     throw error
   }
   if (ticket !== request) return
-  steps = parts.flatMap((s) => [{ reset: true }, ...s])
+  steps = storySteps(parts, ep.battle)
   current = ep
   storyOrigin = origin
   $('exit').textContent = origin ? '‹ MomoTalk' : '‹ Library'
@@ -587,6 +613,12 @@ async function openStory(ep, resume = false) {
   state = initial()
   history = []
   const saved = resume ? read(ep.id, null) : null
+  // Keep old saves on the same line across imports that add or move a battle.
+  if (saved && saved.battleAt !== battleAt) {
+    if (saved.battleAt >= 0 && saved.at >= saved.battleAt)
+      saved.at = Math.max(saved.battleAt, saved.at - 2)
+    if (battleAt >= 0 && saved.at >= battleAt) saved.at += 2
+  }
   advance(undefined, true)
   let choice = 0
   while (saved && state.at < saved.at && state.at < steps.length) {
@@ -632,7 +664,13 @@ function schedule() {
     return
   const s = steps[state.at]
   if (!s) return
-  if (!s.text || auto) {
+  if (s.battle) {
+    timer = setTimeout(() => {
+      // Keep playing with hidden controls, then restore the dialogue UI.
+      if (s.result) $('stage').classList.remove('clean')
+      advance()
+    }, s.wait)
+  } else if (!s.text || auto) {
     timer = setTimeout(
       () => {
         if (voice.paused || voice.ended || lobby.continues) next()
@@ -700,6 +738,11 @@ function upcomingAssets() {
     }
     if (step.branch && step.branch !== preview.branch) continue
     if (step.video) break
+    if (step.battle) {
+      if (current.battle.badge) assets.add('/images/' + current.battle.badge)
+      count++
+      continue
+    }
     if (step.bg) {
       changed = preview.bg !== step.bg
       preview.bg = step.bg
@@ -792,10 +835,12 @@ async function render() {
   }
   const background = image('images/' + state.bg)
   const popup = state.popup ? image('images/' + state.popup) : null
+  const badge = s.result && current.battle.badge ? image('images/' + current.battle.badge) : null
   const animation = state.lobby && !prefs.reduce ? lobby.prepare(state.lobby.model) : null
   await Promise.allSettled([
     storyFonts,
     animation,
+    badge?.decode(),
     ...[...actors, background, ...(popup ? [popup] : [])].map((img) => img.decode()),
   ])
   if (stamp !== frameId || !current || state.at !== view.at) return
@@ -807,6 +852,23 @@ async function render() {
   snapshot()
   $('back').disabled = history.length < 2
   $('progress').value = (state.at + 1) / steps.length
+  $('battle').hidden = !s.battle
+  if (s.battle) {
+    lobby.close()
+    $('dialogue').hidden = $('choices').hidden = $('popup').hidden = $('location').hidden = true
+    $('battleText').textContent = steps[battleAt].text
+    $('battleResult').replaceChildren()
+    music(s.result ? current.battle.music || '' : '')
+    if (s.result) {
+      if (badge?.naturalWidth) {
+        badge.alt = s.text
+        $('battleResult').append(badge)
+      } else $('battleResult').textContent = s.text
+    } else if (s.sound && prefs.effects > 0) play(fx, 'effects/' + s.sound)
+    schedule()
+    preloadNext(stamp)
+    return
+  }
   $('background').style.backgroundImage = 'url("' + background.src + '")'
   if (animation) lobby.show(state.lobby, s)
   else if (lobby.active || prefs.reduce) lobby.close()
