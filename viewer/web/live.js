@@ -154,12 +154,12 @@
 
   // Start a rig's resting animations. A background loop (BG_Loop_*) runs beside
   // them from the first frame, through the opening animation too.
-  function rest({ state, data, toggles }, opens = true) {
+  function rest({ state, data, toggles, opening }, opens = true) {
     toggles.clear()
     const has = (animation) => !!data.findAnimation(animation)
     const idle = has('Idle_01') ? 'Idle_01' : data.animations[0]?.name
-    if (opens && has('Start_Idle_01')) {
-      state.setAnimation(0, 'Start_Idle_01', false)
+    if (opens && opening) {
+      state.setAnimation(0, opening, false)
       if (idle) state.addAnimation(0, idle, true, 0)
     } else if (idle) state.setAnimation(0, idle, true)
     data.animations
@@ -230,7 +230,7 @@
       }
       // Scenes without talk tracks name a looping animation of their own.
       if (!talk && wanted && has(wanted) && state.getCurrent(0)?.animation.name !== wanted) {
-        const intro = state.getCurrent(0)?.animation.name === 'Start_Idle_01'
+        const intro = !!rig.opening && state.getCurrent(0)?.animation.name === rig.opening
         if (!(intro && wanted === 'Idle_01')) state.setAnimation(0, wanted, true)
       }
     }
@@ -253,10 +253,37 @@
   // Where on the lobby a point of the stage is, both counted from the middle: x and y from -0.5 to 0.5.
   const spot = (x, y, width, height, middle) => ({ x: x * width, y: y * height + middle - FLOOR })
 
+  // Two students spell the name of their opening in another way (Start_Idle_1, Start_idle_01).
+  const openingOf = (data, touch) =>
+    data.animations.find(({ name }) => (touch ? /^Start_Idle_0?1$/i.test(name) : name === 'Start_Idle_01'))?.name
+
+  // Whether the closeup has yet to come to rest.
+  function starting() {
+    const { state, opening: name } = rigs.at(-1)
+    return opening >= 0 || (!!name && state.getCurrent(0)?.animation.name === name)
+  }
+
+  // Leave the opening for the closeup at rest.
+  function skip() {
+    if (!starting()) return
+    opening = -1
+    clock = Math.max(clock, AMBIENT)
+    audio.pause()
+    flash.style.opacity = 0
+    canvas.style.background = ''
+    for (const rig of rigs) {
+      rig.state.clearTracks()
+      rig.skeleton.setToSetupPose()
+      rest(rig, false)
+    }
+  }
+
   // What memo.js needs to play with a scene on screen.
   const figure = ({ skeleton, data }) => ({
     skeleton,
     talks: talksOf(data),
+    starting,
+    skip,
     say(name) {
       wanted = name
       playing = null
@@ -305,8 +332,7 @@
   }
 
   // options() is read at each event so settings and recorded lines take effect at once.
-  // touch(figure) makes the scene react to the reader: it starts at rest, and the function that touch returns moves
-  // the closeup on every frame.
+  // touch(figure) makes the scene react to the reader: the function that it returns moves the closeup on every frame.
   async function show(name, animation, options, touch) {
     wanted = animation
     await ready
@@ -348,7 +374,7 @@
         fx = loaded
         // Without an opening rig the closeup's own first animation is the opening.
         // Joining at a spoken line skips the opening's flashes.
-        const starts = !touch && !openings.length && !/^Talk_/.test(wanted)
+        const starts = !openings.length && !/^Talk_/.test(wanted)
         clock = starts ? 0 : AMBIENT
       } catch (error) {
         console.warn('Scene effects unavailable', name, error)
@@ -368,8 +394,8 @@
           speak(scene, event, options)
         },
       })
-      const rig = { skeleton, state, data, toggles, silent: new Map(), posing: false, pages: atlas.pages, pma: atlas.pages[0]?.pma ?? false }
-      rest(rig, !touch)
+      const rig = { skeleton, state, data, toggles, opening: openingOf(data, touch), silent: new Map(), posing: false, pages: atlas.pages, pma: atlas.pages[0]?.pma ?? false }
+      rest(rig)
       return rig
     }
     rigs = paths.map((layer) => {
@@ -398,7 +424,7 @@
       return rig
     })
     if (touch) {
-      due = false
+      due = true // Its opening plays each time a lobby is opened.
       hands = touch(figure(rigs.at(-1)))
     }
     play()

@@ -39,6 +39,99 @@ async function renderMemos(query, ticket) {
   }
 }
 
+// The subtitles of her opening (Idle_01) and her talks, from the relationship story that this lobby belongs to. Where the story lets the reader
+// choose, follow the first answer.
+async function memoLines({ model, name, title }) {
+  const lines = {}
+  const episode = episodes.find((e) => isRelationship(e) && e.book === name && e.title === title)
+  for (const group of episode?.groups ?? []) {
+    let talk = null, branch = 0
+    for (const step of await load('scenes/' + group)) {
+      if (step.branch && step.branch !== branch) continue
+      // A story can come back to a talk that it has already shown.
+      if (step.bg)
+        talk = step.bg === model + '.webp' && /^(Idle_01$|Talk_)/.test(step.anim) && !lines[step.anim]
+          ? (lines[step.anim] = []) : null
+      const [answer] = step.timed ? [] : options(step.text)
+      if (answer) {
+        branch = answer.id
+        talk = null
+      }
+      const sound = talk === lines.Idle_01 && step.sound
+      talk?.push({ clear: step.clear, sound, subtitle: step.timed, wait: step.wait })
+    }
+  }
+  return lines
+}
+
+function clearMemoText() {
+  ++frameId // Ends the subtitles that are being written.
+  fx.pause()
+  $('captions').replaceChildren()
+}
+
+async function showMemoText(lines, talk) {
+  clearMemoText()
+  const ticket = frameId, area = $('captions')
+  late = 0
+  const actions = (await lines)[talk] ?? []
+  for (const { clear, sound, subtitle, wait } of actions) {
+    if (ticket !== frameId) return
+    if (clear) area.replaceChildren()
+    if (sound && prefs.effects > 0) play(fx, 'effects/' + sound)
+    if (subtitle && !(await write(subtitle, ticket))) return
+    if (wait && !(await sleep(wait, ticket))) return
+  }
+  while (window.live?.remaining() > 50) if (!(await sleep(50, ticket))) return
+  if (ticket === frameId) area.replaceChildren()
+}
+
+// The buttons of an open lobby. In each one they start hidden, with subtitles on.
+function memoButtons(signal) {
+  const stage = $('stage'), bar = $('memoBar')
+  const showText = (on) => {
+    stage.classList.toggle('textless', !on)
+    $('memoText').setAttribute('aria-pressed', on)
+  }
+  showText(true)
+  bar.classList.add('away')
+  $('memoExit').onclick = leaveMemo
+  $('memoText').onclick = () => showText(stage.classList.contains('textless'))
+  $('memoHide').onclick = () => bar.classList.add('away')
+  // Otherwise the gestures would take the click.
+  bar.addEventListener('pointerdown', (event) => event.stopPropagation(), { signal })
+
+  // Hidden buttons come back with a click close to where they were. Strokes and holds that begin there still reach
+  // the student, but such a click does not make her talk.
+  let press = null
+  const near = ({ clientX, clientY }) => {
+    const margin = Math.max(20, stage.clientWidth * 0.025)
+    return [...bar.children].some((part) => {
+      const { left, right, top, bottom } = part.getBoundingClientRect()
+      return clientX > left - margin && clientX < right + margin && clientY > top - margin && clientY < bottom + margin
+    })
+  }
+  stage.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary) return
+    const hidden = bar.classList.contains('away')
+    press = hidden && event.button === 0 && near(event)
+      ? { x: event.clientX, y: event.clientY, time: performance.now(), click: false } : null
+  }, { signal, capture: true })
+  stage.addEventListener('pointermove', (event) => {
+    if (press && event.isPrimary && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 6) press = null
+  }, { signal, capture: true })
+  stage.addEventListener('pointerup', (event) => {
+    if (!press || !event.isPrimary) return
+    press.click = performance.now() - press.time < 500
+    if (press.click) event.stopImmediatePropagation()
+  }, { signal, capture: true })
+  // Not before the click itself, which could land on the button that has just come back.
+  stage.addEventListener('click', () => {
+    if (press?.click) bar.classList.remove('away')
+    press = null
+  }, { signal, capture: true })
+}
+
 async function openMemo(info, card) {
   memoButton = card
   window.history.pushState({ memo: info.model }, '')
@@ -50,8 +143,32 @@ async function openMemo(info, card) {
   music(info.music)
   const scene = info.model + '.webp',
     controller = (memoTouch = new AbortController())
+  memoButtons(controller.signal)
+  clearMemoText()
+  const lines = memoLines(info).catch((error) => {
+    console.warn('No subtitles for this Memorial Lobby', error)
+    return {}
+  })
   let figure
-  const touch = (found) => memoControls(info, (figure = found), controller.signal)
+  const touch = (found) => {
+    figure = {
+      ...found,
+      say(name) {
+        found.say(name)
+        showMemoText(lines, name)
+      },
+      quiet() {
+        found.quiet()
+        clearMemoText()
+      },
+      skip() {
+        found.skip()
+        clearMemoText()
+      },
+    }
+    if (found.starting) showMemoText(lines, 'Idle_01')
+    return memoControls(info, figure, controller.signal)
+  }
   try {
     if (!prefs.reduce) await window.live?.show(scene, 'Idle_01', liveOptions, touch)
     if (!figure && !controller.signal.aborted) {
@@ -69,6 +186,7 @@ function closeMemo() {
   memoTouch.abort()
   memoTouch = null
   window.live?.hide()
+  clearMemoText()
   music('')
   $('reader').hidden = true
   $('stage').classList.remove('memo')
@@ -78,12 +196,17 @@ function closeMemo() {
   memoButton = null
 }
 
+// Close it and drop its history entry.
+function leaveMemo() {
+  closeMemo()
+  if (window.history.state?.memo) window.history.back()
+}
+
 window.addEventListener('popstate', closeMemo)
 document.addEventListener('keydown', (event) => {
   if (memoButton && event.key === 'Escape' && !event.repeat) {
     event.preventDefault()
-    closeMemo()
-    if (window.history.state?.memo) window.history.back()
+    leaveMemo()
   }
 })
 
@@ -168,12 +291,21 @@ function memoControls(info, figure, signal) {
       const end = endings.find((p) => tracks(p + '_01').length)
       if (end) start(end + '_01', null, action.gestureStart)
       else action = null
-    } else if (event.type === 'pointerup' && pointer.student && !pointer.moved) talk()
+    } else if (event.type === 'pointerup' && !pointer.moved) {
+      if (pointer.skips) figure.skip()
+      else if (pointer.student) talk()
+    }
     pointer = null
   }
 
   stage.addEventListener('pointerdown', (event) => {
     if (pointer || event.button !== 0 || !event.isPrimary) return
+    // Until her opening is over, all that a click does is skip it.
+    if (figure.starting?.()) {
+      pointer = { id: event.pointerId, at: [event.clientX, event.clientY], skips: true }
+      stage.setPointerCapture(event.pointerId)
+      return
+    }
     const p = point(event)
     const zone = [...special, ...hair].find((z) => inside(p, z))
     const student = !!zone || inside(p, body) || onFace(p)
