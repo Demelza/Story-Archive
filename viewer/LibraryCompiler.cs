@@ -304,8 +304,9 @@ sealed class LibraryCompiler
     // Every row names its effects too, and one that names none ends them.
     static void Blow(Step step, ref string[] now, ref int branch)
     {
-        bool same = step.Weather!.SequenceEqual(now) && step.Branch == branch;
-        (now, branch) = (step.Weather, step.Branch);
+        var next = step.Weather!;
+        bool same = next.SequenceEqual(now) && step.Branch == branch;
+        (now, branch) = (next, step.Branch);
         if (same) step.Weather = null;
     }
     void CompileScripts()
