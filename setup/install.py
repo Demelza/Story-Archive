@@ -158,6 +158,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--skip-import', action='store_true', help='Set up tools and rebuild the application only')
     mode.add_argument('--fonts-only', action='store_true', help='Import the story fonts and rebuild, keeping the existing library')
+    mode.add_argument('--interactions-only', action='store_true', help='Add MemoLobbies to an existing animated lobby import')
     parser.add_argument('--table-key', help='Override the table format key for another compatible game build')
     args = parser.parse_args(argv)
     if platform.system() not in ('Windows', 'Linux') or platform.machine().lower() not in ('x86_64', 'amd64'):
@@ -166,6 +167,8 @@ def main(argv=None):
     source = None
     if args.fonts_only and not (ROOT/'Assets/library.json').is_file():
         raise ValueError('--fonts-only requires an existing imported story library. Run the normal installer first.')
+    if args.interactions_only and not (ROOT/'Assets/lobbies/voices.json').is_file():
+        raise ValueError('--interactions-only requires animated lobby assets. Run the normal installer first.')
     if not args.skip_import:
         game = args.game or (str(ROOT/'BlueArchive') if (ROOT/'BlueArchive').exists() else
                              input('Path to your Blue Archive Global PC installation: ').strip().strip('"'))
@@ -210,8 +213,9 @@ def main(argv=None):
     replace_app(staged)
     (ROOT/'.setup-state.json').write_text(json.dumps({'platform':RID, 'dotnet':str(dotnet), 'python':str(python), 'node':str(node)}, indent=2)+'\n')
     if source:
-        if args.fonts_only:
-            run([python, ROOT/'import/fonts.py'], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
+        if args.fonts_only or args.interactions_only:
+            script = 'fonts.py' if args.fonts_only else 'interactions.py'
+            run([python, ROOT/'import'/script], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
         else:
             import_assets(ROOT, source, python, node, dotnet, args.table_key)
     print('Setup complete. Start with '+('run.bat' if WINDOWS else './run.sh'), flush=True)

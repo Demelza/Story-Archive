@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/fonts.css" />
     <script defer src="spine.js"></script>
     <script defer src="lobby.js"></script>
+    <script defer src="memo.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -43,6 +44,14 @@
         </div>
       </header>
       <nav id="tabs"></nav>
+      <section id="memo" hidden aria-label="Memorial Lobbies">
+        <div class="memo-help">
+          <strong id="memoCount"></strong>
+          <span>Tap the student to talk. Hold or stroke their head to pat. Drag elsewhere to guide their gaze.</span>
+          <span>Exit with <kbd>Esc</kbd> or Back</span>
+        </div>
+        <div id="memoGrid"></div>
+      </section>
       <section id="shelves">
         <aside id="books"></aside>
         <article id="details">

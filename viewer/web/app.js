@@ -67,6 +67,7 @@ const categories = [
   'Group Stories',
   'Mini Stories',
   'MomoTalk',
+  'MemoLobbies',
   'Extras',
   'Custom',
 ]
@@ -184,10 +185,20 @@ async function renderLibrary(scroll = false) {
           $('books').scrollTop = 0
           renderLibrary(true)
         },
-        c === cat && !q ? 'selected' : '',
+        c === cat && (!q || cat === 'MemoLobbies') ? 'selected' : '',
       ),
     ),
   )
+  const gallery = cat === 'MemoLobbies'
+  $('shelves').hidden = gallery
+  $('memo').hidden = !gallery
+  $('query').placeholder = gallery ? 'Find student' : 'Search all stories'
+  $('query').setAttribute('aria-label', $('query').placeholder)
+  if (gallery) {
+    thread = null
+    save('shelf', selection)
+    return renderMemos(q, ++request)
+  }
   const all = episodes.filter((e) =>
     q
       ? [e.book, e.chapter, e.title, e.id, e.groups.join(' ')].join(' ').toLowerCase().includes(q)

@@ -46,6 +46,7 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         run(python, project/'import/lobbies.py')
         run(dotnet, project/'app/StoryViewer.dll', '--memories')
         run(dotnet, project/'app/StoryViewer.dll', '--compile')
+        run(python, project/'import/interactions.py')
         run(python, project/'tests/verify.py')
     except BaseException:
         print(f'Import did not finish. The active library was preserved. Diagnostic files remain in {stage}', flush=True)

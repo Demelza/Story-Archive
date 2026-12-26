@@ -1,0 +1,93 @@
+const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
+const base = process.env.VIEWER_URL || 'http://127.0.0.1:48931/'
+
+async function check() {
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 680 } })
+    page.setDefaultTimeout(15000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('response', (r) => {
+      if (r.status() >= 400) errors.push([r.status(), r.url()])
+    })
+    await page.goto(base)
+    await page.waitForSelector('.ep')
+    await page.evaluate(() => {
+      Object.assign(prefs, { voice: 0, volume: 0, language: 'jp' })
+      settings()
+      window.played = new Set()
+      const apply = spine.Animation.prototype.apply
+      spine.Animation.prototype.apply = function (...args) {
+        window.played.add(this.name)
+        return apply.apply(this, args)
+      }
+    })
+    const labels = await page.locator('#tabs button').allTextContents()
+    const i = labels.indexOf('MomoTalk')
+    assert.deepEqual(labels.slice(i, i + 3), ['MomoTalk', 'MemoLobbies', 'Extras'])
+    await page.getByText('MemoLobbies', { exact: true }).click()
+    await page.waitForSelector('.memo-card:visible')
+    assert.ok(await page.locator('.memo-card').first().evaluate((el) => el.clientHeight > 120))
+    const entries = await page.evaluate(() => memoIndex)
+    assert.ok(entries.length >= 275)
+    assert.equal(await page.locator('.memo-card').count(), entries.length)
+    const open = async (entry) => {
+      await page.fill('#query', entry.name)
+      await page.click('[data-model="' + entry.model + '"].memo-card')
+      await page.waitForSelector('#stage.memo[aria-busy="false"] #lobby:visible')
+      assert.equal(await page.locator('#controls:visible, #progress:visible, #dialogue:visible').count(), 0)
+      const rect = await page.locator('#stage').boundingBox()
+      return (zone) => [
+        rect.x + (zone.x / 3072 + 0.5) * rect.width,
+        rect.y + (0.5 - zone.y / 1728) * rect.height,
+      ]
+    }
+    const drag = async ([x, y], track) => {
+      await page.evaluate(() => window.played.clear())
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x - 48, y + 6, { steps: 4 })
+      await page.waitForFunction((name) => window.played.has(name), track)
+      await page.mouse.up()
+    }
+    const aru = entries.find((m) => m.name === 'Aru')
+    const point = await open(aru)
+    await page.mouse.click(...point({ x: 1350, y: 680 }))
+    await drag(point(aru.zones.find((z) => z.kind === 'HairPatIK')), 'Pat_01_M')
+    await page.waitForFunction(() => window.played.has('PatEnd_01_M'))
+    assert.equal(await page.evaluate(() => voice.src), '')
+    assert.equal(await page.evaluate(() => window.played.has('Talk_01_M')), false)
+    await page.mouse.click(...point(aru.zones.find((z) => z.kind === 'BodyTouch')))
+    await page.waitForFunction(() => window.played.has('Talk_01_M') && voice.src.includes('/jp/'))
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#memo:visible')
+    assert.equal(await page.inputValue('#query'), aru.name)
+    assert.equal(await page.evaluate(() => read('last', null)), null)
+    assert.ok(await page.evaluate(() => voice.paused && bgm.paused))
+    for (const [model, kind, track] of [
+      ['ch0242_home', 'Pinch_L', 'Pinch_01_M'],
+      ['ch0326_home', 'PinchIK', 'Pinch_01'],
+      ['ch0310_home', 'HandFollowIK', 'HandFollow_01_M'],
+      ['ch0347_home', 'TouchIK', 'Touch_01_M'],
+    ]) {
+      const entry = entries.find((m) => m.model === model)
+      const toScreen = await open(entry)
+      await drag(toScreen(entry.zones.find((z) => z.kind === kind)), track)
+      await page.goBack()
+      await page.waitForSelector('#memo:visible')
+    }
+    await page.getByText('Main Story', { exact: true }).first().click()
+    await page.waitForSelector('.ep:visible')
+    assert.deepEqual(errors, [])
+    console.log('MemoLobbies gallery, voice, gestures, hidden interface and exits passed')
+  } finally {
+    await browser.close()
+  }
+}
+
+check().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

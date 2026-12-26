@@ -45,6 +45,7 @@ const lobby = (() => {
     const reader = new spine.SkeletonBinary(new spine.AtlasAttachmentLoader(atlas))
     const data = reader.readSkeletonData(new Uint8Array(binary))
     return {
+      name,
       scene: name.endsWith('_scene'),
       skeleton: new spine.Skeleton(data),
       idle: data.findAnimation('Idle_01') || data.findAnimation('Idle'),
@@ -54,6 +55,13 @@ const lobby = (() => {
   }
 
   async function loadModel(item) {
+    const signal = item.controller.signal
+    const response = await fetch('/lobbies/' + item.model + '.json', { signal })
+    if (!response.ok) throw Error('Missing lobby ' + item.model)
+    const { rigs, voices } = await response.json()
+    item.speech = rigs[item.model].speech
+    item.voices = voices
+    if (prefs.reduce) return
     if (!window.spine) return
     if (!renderer) {
       const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
@@ -62,12 +70,6 @@ const lobby = (() => {
       renderer.camera.setViewport(3072, 1728)
       renderer.camera.position.set(0, 960, 0)
     }
-    const signal = item.controller.signal
-    const response = await fetch('/lobbies/' + item.model + '.json', { signal })
-    if (!response.ok) throw Error('Missing lobby ' + item.model)
-    const { rigs, voices } = await response.json()
-    item.speech = rigs[item.model].speech
-    item.voices = voices
     item.rigs = await Promise.all(
       Object.entries(rigs).map(([name, info]) => loadRig(name, info, signal)),
     )
@@ -102,7 +104,7 @@ const lobby = (() => {
     gl.clear(gl.COLOR_BUFFER_BIT)
     renderer.begin()
     item.idleTime += dt
-    for (const { skeleton, idle, tracks, scene } of item.rigs) {
+    for (const { skeleton, idle, tracks = [], scene, name } of item.rigs) {
       if (scene && !tracks.some((track) => time <= track.duration)) continue
       skeleton.setToSetupPose()
       skeleton.update(dt)
@@ -110,6 +112,7 @@ const lobby = (() => {
       for (const track of tracks) {
         if (time <= track.duration) apply(track, skeleton, time, false)
       }
+      if (name === item.model) item.interact?.(skeleton, apply)
       skeleton.updateWorldTransform(spine.Physics.update)
       renderer.drawSkeleton(skeleton)
     }
@@ -202,6 +205,10 @@ const lobby = (() => {
         item.caption = cue.caption
       }, (event.time - start) * 1000))
     }
+    animate(item, started, start, limit)
+  }
+
+  function animate(item, started, start, limit) {
     canvas.hidden = false
     let previous = started
     function tick(now) {
@@ -215,9 +222,19 @@ const lobby = (() => {
     tick(started)
   }
 
+  async function replay(info) {
+    const ready = prepare(info.model)
+    const item = entry
+    await ready
+    if (item !== entry || item.controller.signal.aborted) return
+    const home = item.rigs?.find((rig) => rig.name === info.model)
+    item.interact = memoControls(info, item, home?.skeleton)
+    if (home) animate(item, performance.now(), 0, Infinity)
+  }
+
   canvas.addEventListener('webglcontextlost', close)
   return {
-    cue, prepare, show, pause, close,
+    cue, prepare, show, replay, pause, close,
     get continues() { return continues },
     get active() { return !canvas.hidden },
     get delay() { return deadline === undefined ? null : Math.max(0, deadline - performance.now()) },
