@@ -995,6 +995,24 @@ function coloured(text, colour) {
   if (colour) piece.style.color = colour
   return piece
 }
+// Write a subtitle on the screen at the script's own pace. False if something else has begun in the meantime.
+async function write(subtitle, ticket) {
+  const line = caption(subtitle)
+  $('captions').append(line)
+  for (const part of subtitle.parts) {
+    if (part.wait && !(await sleep(part.wait, ticket))) return false
+    const text = named(part.text), // Spaces next to a pause stay.
+      piece = coloured('', part.colour)
+    line.append(piece)
+    if (subtitle.style) {
+      piece.textContent = text
+      continue
+    }
+    const type = (gone) => (piece.textContent = text.slice(0, gone / typeDelay))
+    if (text && !(await sleep(text.length * typeDelay, ticket, type))) return false
+  }
+  return subtitle.style !== 'smooth' || sleep(SURFACING, ticket)
+}
 async function playTimeline(timeline, ticket) {
   const area = $('captions'),
     scene = state.bg,
@@ -1014,24 +1032,9 @@ async function playTimeline(timeline, ticket) {
     if (action.weather && !prefs.reduce) window.weather?.show(action.weather, blowing, onAir())
     if (action.clear) area.replaceChildren()
     if (action.subtitle) {
-      const { parts, style } = action.subtitle,
-        line = caption(action.subtitle)
-      area.append(line)
       if (action.voice) play(voice, action.voice)
-      for (const part of parts) {
-        if (part.wait && !(await sleep(part.wait, ticket))) return
-        const text = named(part.text), // Spaces next to a pause stay.
-          piece = coloured('', part.colour)
-        line.append(piece)
-        if (style) {
-          piece.textContent = text
-          continue
-        }
-        const type = (gone) => (piece.textContent = text.slice(0, gone / typeDelay))
-        if (text && !(await sleep(text.length * typeDelay, ticket, type))) return
-      }
+      if (!(await write(action.subtitle, ticket))) return
     }
-    if (action.subtitle?.style === 'smooth' && !(await sleep(SURFACING, ticket))) return
     if (action.wait && !(await sleep(action.wait, ticket))) return
   }
   if (!(await finishTalk(ticket))) return

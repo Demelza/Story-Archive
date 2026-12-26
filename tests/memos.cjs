@@ -58,6 +58,14 @@ async function check() {
       await page.fill('#query', entry.name)
       await page.click('[data-model="' + entry.model + '"].memo-card')
       await page.waitForSelector('#stage.memo[aria-busy="false"] #live:visible')
+      // The opening plays first. A click ends it, and does nothing else.
+      await page.waitForFunction(() => [...window.played].some((name) => /^Start_Idle/i.test(name)))
+      await page.mouse.click(550, 340)
+      assert.ok(await page.evaluate(() => heard.every((a) => a === bgm || a.paused)))
+      await page.evaluate(() => {
+        window.played.clear()
+        window.heard = []
+      })
       assert.equal(await page.locator('#controls:visible, #progress:visible, #dialogue:visible').count(), 0)
       const rect = await page.locator('#stage').boundingBox()
       return (zone) => [
@@ -82,6 +90,31 @@ async function check() {
     assert.equal(await page.evaluate(() => window.played.has('Talk_01_M')), false)
     await page.mouse.click(...point(aru.zones.find((z) => z.kind === 'BodyTouch')))
     await page.waitForFunction(() => window.played.has('Talk_01_M') && heard.some((a) => a.src.includes('/live/jp_')))
+    // Subtitles stay when the buttons are hidden. Only a click close to the buttons brings those back.
+    const buttons = page.locator('#memoBar button:visible')
+    const subtitles = page.locator('#captions p:visible')
+    await subtitles.first().waitFor()
+    assert.equal(await buttons.count(), 0)
+    const corner = await page.locator('#memoHide').boundingBox()
+    assert.ok(await subtitles.count())
+    await page.mouse.click(550, 100)
+    assert.equal(await buttons.count(), 0)
+    await page.mouse.click(corner.x + corner.width / 2, corner.y + corner.height + 8)
+    assert.equal(await buttons.count(), 3)
+    await page.click('#memoHide')
+    assert.equal(await buttons.count(), 0)
+    await page.mouse.click(corner.x + corner.width / 2, corner.y + corner.height + 8)
+    assert.equal(await buttons.count(), 3)
+    await page.mouse.click(...point(aru.zones.find((z) => z.kind === 'BodyTouch')))
+    await subtitles.first().waitFor()
+    await page.click('#memoText')
+    assert.equal(await subtitles.count(), 0)
+    await page.click('#memoExit')
+    await page.waitForSelector('#memo:visible')
+    // The next lobby starts with hidden buttons and with subtitles again.
+    await open(aru)
+    assert.equal(await buttons.count(), 0)
+    assert.equal(await page.getAttribute('#memoText', 'aria-pressed'), 'true')
     await page.keyboard.press('Escape')
     await page.waitForSelector('#memo:visible')
     assert.equal(await page.inputValue('#query'), aru.name)
@@ -102,7 +135,7 @@ async function check() {
     await page.getByText('Main Story', { exact: true }).first().click()
     await page.waitForSelector('.ep:visible')
     assert.deepEqual(errors, [])
-    console.log('MemoLobbies gallery, voice, gestures, hidden interface and exits passed')
+    console.log('MemoLobbies gallery, voice, gestures, subtitles, buttons and exits passed')
   } finally {
     await browser.close()
   }

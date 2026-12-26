@@ -83,7 +83,9 @@ header,
 .pink,
 #chapters,
 #controls,
-#controls > div {
+#controls > div,
+#memoBar,
+#memoBar > div {
   display: flex;
   align-items: center;
 }
@@ -449,8 +451,14 @@ select {
   touch-action: none;
   cursor: default;
 }
-#stage.memo > :not(#scenery, #live) {
+#stage.memo > :not(#scenery, #live, #captions, #memoBar),
+#stage:not(.memo) > #memoBar,
+#stage.memo.textless > #captions {
   display: none;
+}
+/* Keeps its place, so that a click near it can bring it back. */
+#memoBar.away {
+  visibility: hidden;
 }
 #stage.memo > #scenery {
   pointer-events: none;
@@ -604,7 +612,8 @@ select {
     transform: scale(1.25);
   }
 }
-#controls {
+#controls,
+#memoBar {
   position: absolute;
   top: 3%;
   left: 2%;
@@ -613,10 +622,12 @@ select {
   pointer-events: none;
   z-index: 5;
 }
-#controls > div {
+#controls > div,
+#memoBar > div {
   gap: 0.65cqw;
 }
-#controls button {
+#controls button,
+#memoBar button {
   pointer-events: auto;
   font:
     bold 1.25cqw 'Archive Story',
@@ -630,10 +641,12 @@ select {
   transform: skew(-8deg);
 }
 #controls .settings,
-#controls #hide {
+#controls #hide,
+#memoBar #memoHide {
   font-size: 1.85cqw;
 }
-#controls #auto.on {
+#controls #auto.on,
+#memoBar [aria-pressed='true'] {
   background: var(--gold);
 }
 #dialogue {

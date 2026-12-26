@@ -51,8 +51,8 @@
       <section id="memo" hidden aria-label="Memorial Lobbies">
         <div class="memo-help">
           <strong id="memoCount"></strong>
-          <span>Tap the student to talk. Hold or stroke their head to pat. Drag elsewhere to guide their gaze.</span>
-          <span>Exit with <kbd>Esc</kbd> or Back</span>
+          <span>Tap to skip the opening. Tap the student to talk. Hold or stroke their head to pat. Drag elsewhere to guide their gaze.</span>
+          <span>Tap near the top corners for buttons. Exit with <kbd>Esc</kbd> or Back</span>
         </div>
         <div id="memoGrid"></div>
       </section>
@@ -131,6 +131,13 @@
           </div>
         </div>
         <progress id="progress"></progress>
+        <div id="memoBar">
+          <button id="memoExit">‹ MemoLobbies</button>
+          <div>
+            <button id="memoText" title="Toggle subtitles">Text</button
+            ><button id="memoHide" title="Hide buttons. Click near them to bring them back.">−</button>
+          </div>
+        </div>
       </section>
     </main>
     <dialog id="modal">
