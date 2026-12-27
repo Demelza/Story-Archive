@@ -18,11 +18,14 @@ SHADERS = {'DSFX/FX_SHADER_AlphaBlend_Add': 'add', 'DSFX/FX_SHADER_Additive_0': 
            'DSFX/FX_SHADER_AlphaBlend_0': 'cover', 'DSFX/FX_SHADER_AlphaBlend_Add_Mask_0': 'masked',
            'DSFX/FX_SHADER_AlphaBlend_Add_Mask_Channel_0': 'masked', 'DSFX/FX_SHADER_AlwaysView_Add': 'add',
            'DSFX/FX_SHADER_Step_0': 'step', 'DSFX/FX_SHADER_Step_Distort_0': 'step', 'DSFX/FX_SHADER_Step_0_MXChar': 'step',
-           'DSFX/FX_SHADER_AlphaBlend_Add_Double_Distort_1a': 'water',
-           'DSFX/FX_SHADER_Explosion_Smoke_Blur_0': 'blocks'}
+           'DSFX/FX_SHADER_AlphaBlend_Add_Double_Distort_1a': 'water', 'DSFX/FX_SHADER_Multiplicative_0': 'multiply',
+           'DSFX/FX_SHADER_Explosion_Smoke_0': 'smoke', 'DSFX/FX_SHADER_Explosion_Smoke_Blur_1a': 'splash',
+           'DSFX/FX_SHADER_Explosion_Smoke_Blur_0': 'blocks',
+           'DSFX/FX_SHADER_AlphaBlend_Add_Double_Distort_0': 'swirl',
+           'DSFX/FX_SHADER_Water_Distortion_0': 'wave', 'DSFX/FX_SHADER_Water_Distortion_Blur_0': 'wave'}
 # Effects first drawn after bursts were understood, so they get the same exact treatment.
 EXACT = ('Distort_1a', 'AlphaBlend_2_Roz', 'AlphaBlend_0', 'AlphaBlend_Add_Mask_0', 'Step_0', 'Step_Distort_0',
-         'Step_0_MXChar')
+         'Step_0_MXChar', 'Double_Distort_0')
 # Unity's own unit square, which is not part of the game's bundles.
 QUAD, QUAD_ID = [[x - 0.5, y - 0.5, 0, x, y] for x, y in ((0, 0), (1, 1), (1, 0), (0, 0), (0, 1), (1, 1))], 10210
 IS_ACTIVE, ALPHA, WEIGHT = zlib.crc32(b'm_IsActive'), zlib.crc32(b'm_Color.a'), zlib.crc32(b'weight')
@@ -388,7 +391,8 @@ def turn(degrees):
 
 
 class Scene:
-    def __init__(self, game, prefab, director):
+    def __init__(self, game, prefab, director, output=out):
+        self.output = output
         self.game, self.root = game, prefab
         self.nodes = list(prefab.walk())
         self.by_object = {(n.object.assets_file.name, n.object.path_id): n for n in self.nodes}
@@ -448,7 +452,7 @@ class Scene:
         name = f'fxtex_{key}.png'
         if name not in self.textures:
             data = obj.read()
-            data.image.save(out/name)
+            data.image.save(self.output/name)
             tree = self.game.tree(obj)
             wraps = tree['m_TextureSettings']
             if self.exact and wraps.get('m_FilterMode') == 0:
@@ -493,11 +497,26 @@ class Scene:
                          # Which of the particle's own numbers move, stretch or strengthen each picture.
                          'custom': {k[12:].replace('XYXY', ''): c for k, c in colours.items()
                                     if k.startswith('_CustomData_') and k.endswith('XYXY') and any(c)}}
+            elif SHADERS[label] == 'swirl':
+                extra = {'sides': dict(saved['m_Floats']).get('_Cull_Mode', 2),
+                         'noises': [colours.get(f'_{c}_Tilingxy_Offsetzw', [1, 1, 0, 0]) for c in 'RG']}
+            elif SHADERS[label] == 'splash':
+                custom = {k[12:].replace('XYXY', ''): c for k, c in colours.items()
+                          if k.startswith('_CustomData_') and k.endswith('XYXY') and any(c)}
+                extra = {'custom': custom}
+                if set(custom) - {'MainOffset_CD1', 'StepValue_CD1'} or '_VERTEX_ALPHA_USE_ON' in (data.get('m_ValidKeywords') or []):
+                    self.unsupported.add(f'settings of shader {label}')
+            elif SHADERS[label] == 'wave':
+                if queue < 0:
+                    queue = 3070  # A recording shows the foam before the wave (3067), though by its queue it would be behind.
+                extra = {'soft': label.endswith('Blur_0'), 'ramp': colours.get('_UV_Add_TilingOffset', [1, 1, 0, 0])}
+            main, second = {'smoke': ('_MainColor', '_GColor'), 'splash': ('_RColor', '_GColor'), 'blocks': ('_RColor', '_GColor'),
+                            'wave': ('_MainColor', '_SubColor')}.get(SHADERS[label], (tint, None))
             return {'shader': SHADERS[label], 'queue': queue if queue >= 0 else 3000, **extra,
                     'additive': order or label.endswith(('Additive_0', 'AlwaysView_Add')), 'exact': label.endswith(EXACT),
                     'values': dict(saved['m_Floats']),
-                    'colour': colours.get('_RColor' if SHADERS[label] == 'blocks' else tint, [1]*4), 'tint': tint,
-                    **({'hot': colours['_GColor']} if SHADERS[label] == 'blocks' else {}),
+                    'colour': colours.get(main, [1]*4), 'tint': tint,
+                    **({'hot': colours[second]} if second else {}),
                     **({'solid': True} if order else {}),  # Takes no notice of the picture's opacity.
                     'textures': textures}
         return None
@@ -606,7 +625,7 @@ class Scene:
                                # Everything is handed down: colour and time left to live as well.
                                **({'all': True} if entry['properties'] == -1 else {})})
 
-    def particles(self):
+    def particles(self, gravity=False):
         result, places = [], {}
         toggles = self.toggles()
         for node in self.nodes:
@@ -643,6 +662,9 @@ class Scene:
                 if renderer is None or not (data['EmissionModule']['enabled']):
                     continue
             material = self.material(renderer)
+            if material is None and gravity and not flat and data['SubModule']['enabled']:
+                # Not seen itself, but others are born from its particles.
+                material = {'shader': 'none', 'queue': 3000, 'values': {}, 'textures': {}, 'colour': [1]*4, 'tint': '_Color', 'exact': False}
             if material is None:
                 continue
             settings = still(self.game.tree(renderer)) if flat else system(data, self.game.tree(renderer), self.unsupported)
@@ -661,7 +683,12 @@ class Scene:
                 else:
                     del settings['trail']
             local = chain[chain.index(bone or rig or self.root) + 1:] if (bone or rig) else chain[1:]
-            if flat and (sway := self.sway(local, tint)) is not None:
+            if gravity:
+                # An opening animation, then perhaps an endless one.
+                opening, sway = self.sway(local, tint, 0), self.sway(local, tint, -1)
+                if sway:
+                    settings['sway'] = {**sway, 'first': opening} if opening and opening.get('once') and not sway.get('once') else sway
+            elif flat and (sway := self.sway(local, tint)) is not None:
                 if not sway:
                     # Shown standing still it could be wrong the whole time, so rather leave it out.
                     self.unsupported.add('plain mesh with its own animation')
@@ -677,6 +704,18 @@ class Scene:
             settings.update(name=node.name, material=material, windows=windows, matrix=combine(local),
                             own=node.scale, rig=rig.name.lower() if rig else None,
                             bone=bone.name if bone else None, toggle=toggles.get(switched), burst=burst)
+            if gravity:
+                settings['node'] = node
+                if not flat and (along := data['EmissionModule']['rateOverDistance']['scalar']):
+                    settings['along'] = along  # Particles for each unit of the world its source moves.
+                # How likely each particle is to be mirrored, sideways and upside down.
+                if not flat and any(flips := [self.game.tree(renderer)['m_Flip'][a] for a in 'xy']):
+                    settings['flips'] = flips
+                weight = data['InitialModule']['gravityModifier'] if not flat else None
+                if weight and weight['minMaxState'] == 3 and (weight['scalar'] or weight['minScalar']):  # Every particle gets its own.
+                    settings['lift'] = {'r': [-weight[side]*9.81/2 for side in ('minScalar', 'scalar')]}
+                elif weight and weight['scalar']:
+                    settings['lift'] = -weight['scalar']*9.81/2
             places[node] = len(result), settings
             result.append(settings)
         self.spawned(places)

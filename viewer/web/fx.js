@@ -2,11 +2,11 @@
 // Mix the interactive Spine pose, particles and lights in linear colour, then
 // apply the scene's colour grade and bloom before converting to display RGB.
 const STEP = 1 / 60
-const GLOW = { strength: 1.7, limit: 1, spread: 7 } // UIRenderBloomSettings, from the game's own settings.
+export const GLOW = { strength: 1.7, limit: 1, spread: 7 } // UIRenderBloomSettings, from the game's own settings.
 const VIEW = [2782, 1565, 0, 960] // The game's own frame, measured from recordings of four stories.
 const UNIT = 100 // Pixels per world unit for systems that ignore transform scale.
 const RISE = 1 / 3 // Share of Unity's gravity that matches how fast CH0217's bubbles rise in the game.
-const SCREEN = 1728 / 2 // Pixels per world unit for systems using local scale.
+const CANVAS = [2973, (2973 * 9) / 16] // Coordinate system for story effects.
 
 const vertex = `#version 300 es
 layout(location=0) in vec2 position;
@@ -148,6 +148,56 @@ void main() {
   if (alpha < limit) discard;
   result = vec4(t.rgb * tint.rgb * baseColour.rgb * multiply * t.a * m, alpha);
 }`
+// FX_SHADER_AlphaBlend_Add_Double_Distort_0: two ripples again, but here the green one also bends the red one.
+const swirl = `#version 300 es
+precision highp float;
+in vec2 uv; in vec4 c1; in vec4 c2; in vec4 tint; out vec4 result;
+uniform sampler2D art, mask, noise;
+uniform vec4 artST, maskST, noiseR, noiseG, baseColour, speedR, speedG;
+uniform vec2 mainSpeed, maskSpeed;
+uniform float time, multiply, rgba, offsetUse, mainDistort, maskR, maskG, ownR, ownG, inverted;
+void main() {
+  float g = texture(noise, uv * noiseG.xy + noiseG.zw + time * speedG.xy).g;
+  vec2 second = (inverted != 0.0 ? 1.0 - g : g) * ((ownG != 0.0 ? c2.zw : vec2(0.0)) + speedG.zw);
+  float r = texture(noise, uv * noiseR.xy + noiseR.zw + time * speedR.xy + second).r;
+  vec2 first = r * ((ownR != 0.0 ? c2.xy : vec2(0.0)) + speedR.zw);
+  vec4 own = offsetUse != 0.0 ? c1 : vec4(0.0);
+  vec4 t = texture(art, uv * artST.xy + artST.zw + time * mainSpeed + own.xy + (mainDistort != 0.0 ? first : vec2(0.0)));
+  float m = texture(mask, uv * maskST.xy + maskST.zw + time * maskSpeed + own.zw
+    + (maskR != 0.0 ? first : vec2(0.0)) + (maskG != 0.0 ? second : vec2(0.0))).r;
+  float alpha = clamp((rgba != 0.0 ? t.a : t.r) * tint.a * tint.a * baseColour.a * multiply * m, 0.0, 1.0);
+  result = vec4(t.rgb * tint.rgb * baseColour.rgb * multiply * t.a * m, alpha);
+}`
+// FX_SHADER_Multiplicative_0: darkens or colours what is behind it.
+const multiply = `#version 300 es
+precision highp float;
+in vec2 uv; in vec4 c1; in vec4 tint; out vec4 result;
+uniform sampler2D art; uniform vec4 artST, baseColour;
+uniform float multiply, rgba, offsetUse, white;
+void main() {
+  vec4 t = texture(art, uv * artST.xy + artST.zw + (offsetUse != 0.0 ? c1.xy : vec2(0.0)));
+  vec3 base = white != 0.0 ? vec3(1.0) : t.rgb;
+  result = vec4(mix(vec3(1.0), base * tint.rgb * baseColour.rgb * multiply, (rgba != 0.0 ? t.a : t.r) * tint.a), 1.0);
+}`
+// FX_SHADER_Explosion_Smoke_Blur_1a: like smoke below, with soft edges, used for splashing water.
+const splash = `#version 300 es
+precision highp float;
+in vec2 uv; in vec4 c1; in vec4 c2; in vec4 tint; out vec4 result;
+uniform sampler2D art; uniform vec4 artST, baseColour, hot, offsetFrom, stepFrom;
+uniform vec2 mainSpeed, edges, shadowAt, hotAt;
+uniform float time, multiply, edgeSharp, hotSharp, shadowSharp, shadowPower, hotPower, shadowColour, limit;
+void main() {
+  vec2 at = uv * artST.xy + artST.zw + time * mainSpeed + c1.xy * offsetFrom.xy + c1.zw * offsetFrom.zw;
+  vec4 t = texture(art, at), own = c1 * stepFrom;
+  vec2 edge = own.xy + own.zw + edges; // Where the lit parts and the whole shape end.
+  float alpha = clamp((t.b - edge.y) * edgeSharp, 0.0, 1.0) * t.a * baseColour.a * multiply * tint.a;
+  if (clamp(alpha, 0.0, 1.0) < limit) discard;
+  float shade = clamp((edge.y - texture(art, at + shadowAt).b - shadowPower) * shadowSharp, 0.0, 1.0);
+  float lit = clamp((t.g - edge.x) * hotSharp, 0.0, 1.0)
+    + clamp((edge.y - texture(art, at + hotAt).b - hotPower) * hotSharp, 0.0, 1.0);
+  vec3 body = mix(t.r, shadowColour, shade) * tint.rgb;
+  result = vec4(mix(body, hot.rgb, min(lit, 1.0)) * multiply * baseColour.rgb * alpha, clamp(alpha, 0.0, 1.0));
+}`
 // FX_SHADER_Explosion_Smoke_Blur_0: red is shading, green glows, blue is the shape. Its opacity may exceed 1, which
 // the game does not cut off: what lies behind is then taken away more than once, so that it comes out inverted.
 const blocks = `#version 300 es
@@ -166,6 +216,47 @@ void main() {
   vec3 body = mix(t.r, shadowColour, shade) * tint.rgb * baseColour.rgb;
   result = vec4(mix(body, ownHot != 0.0 ? c2.rgb : hot.rgb, glow) * multiply * alpha, alpha);
 }`
+// FX_SHADER_Water_Distortion_0 and _Blur_0: a wave in two colours. Its picture holds light, foam and height.
+const wave = `#version 300 es
+precision highp float;
+in vec2 uv; in vec4 c1; in vec4 c2; in vec4 tint; out vec4 result;
+uniform sampler2D art, mask, noise; uniform vec4 artST, maskST, noiseST, baseColour, hot, ramp;
+uniform vec2 mainSpeed, maskSpeed, noiseSpeed, power;
+uniform float time, multiply, soft, customPower, offsetUse, ramps, ownFoam, ownEdge, ownShadow;
+uniform float foamFrom, edgeFrom, shadow, foamSharp, edgeSharp, shadowSharp, limit;
+void main() {
+  vec2 bend = texture(noise, uv * noiseST.xy + noiseST.zw + time * noiseSpeed).xy;
+  bend *= (customPower != 0.0 ? c2.zw : vec2(0.0)) + power;
+  vec2 along = uv * ramp.xy + ramp.zw;
+  if (ramps != 0.0) bend *= along.x + along.y;
+  vec2 at = (uv * artST.xy + artST.zw) * vec2(c1.w, 1.0) + (offsetUse != 0.0 ? c2.xy : time * mainSpeed) + bend;
+  vec4 t = texture(art, at);
+  float foam = ownFoam != 0.0 ? c1.x : foamFrom, edge = ownEdge != 0.0 ? c1.y : edgeFrom;
+  float dark = (ownShadow != 0.0 ? c1.z : shadow) + t.b;
+  float shape = soft != 0.0 ? clamp((t.b - edge) * edgeSharp, 0.0, 1.0) : edge >= t.b ? 0.0 : 1.0;
+  float alpha = clamp(t.a * shape * multiply * tint.a * baseColour.a, 0.0, 1.0);
+  if (alpha < limit) discard;
+  float white = clamp(t.g + texture(mask, uv * maskST.xy + maskST.zw + time * maskSpeed + bend).g, 0.0, 1.0);
+  float second = clamp((white - foam) * foamSharp, 0.0, 1.0)
+    + (soft != 0.0 ? clamp((edge - dark) * shadowSharp, 0.0, 1.0) : dark >= edge ? 0.0 : 1.0);
+  result = vec4(mix(t.r * tint.rgb * baseColour.rgb, hot.rgb, min(second, 1.0)) * multiply * alpha, alpha);
+}`
+// FX_SHADER_Explosion_Smoke_0: red is the shape's shading, green where it glows, blue how it breaks up.
+const smoke = `#version 300 es
+precision highp float;
+in vec2 uv; in vec4 c1; in vec4 c2; in vec4 tint; out vec4 result;
+uniform sampler2D art; uniform vec4 artST, baseColour, hot;
+uniform vec2 mainSpeed;
+uniform float time, multiply, offsetUse, ownHot, ownGlow, ownEdge, glowFrom, sharp, edgeFrom, shadow, shadowColour;
+void main() {
+  vec4 t = texture(art, uv * artST.xy + artST.zw + (offsetUse != 0.0 ? c1.xy : time * mainSpeed));
+  float edge = ownEdge != 0.0 ? c1.w : edgeFrom;
+  float alpha = clamp((edge >= t.b ? 0.0 : t.a) * tint.a * baseColour.a * multiply, 0.0, 1.0);
+  vec3 body = (t.b + shadow >= edge ? t.r : shadowColour) * tint.rgb * baseColour.rgb;
+  float glow = clamp((t.g - (ownGlow != 0.0 ? c1.z : glowFrom)) * sharp, 0.0, 1.0);
+  result = vec4(mix(body, ownHot != 0.0 ? c2.rgb : hot.rgb, glow) * multiply * alpha, alpha);
+}`
+
 const screenVertex = `#version 300 es
 out vec2 uv;
 void main() {
@@ -280,6 +371,7 @@ function stops(list, t, i) {
   return list[list.length - 1][i]
 }
 // The highest it gets.
+const most = (curve) => (typeof curve === 'number' ? curve : Math.max(...(curve?.r ?? [...(curve?.k ?? []), ...(curve?.K ?? [])].map((key) => key[1])), 0))
 function colour(source, t, random) {
   if (!source) return [1, 1, 1, 1]
   if (source.v) return source.v
@@ -391,6 +483,7 @@ class System {
       live = s.loop || now < s.length
     if (live) {
       this.owed += value(s.rate, (now % s.length) / s.length, 0.5) * dt
+      if (s.along && this.travelled) this.owed += s.along * (this.travelled(clock + dt / s.speed) - this.travelled(clock))
       for (; this.owed >= 1; this.owed--) this.spawn()
     }
     const first = Math.floor(now / s.length),
@@ -702,7 +795,7 @@ class System {
           ...tint,
         )
       const centre = place(p.position, p.home)
-      const lift = s.lift ? value(s.lift, 0, r[20]) * RISE * SCREEN : 0
+      const lift = s.lift ? value(s.lift, 0, r[20]) * (s.layer == null ? RISE * 864 : CANVAS[1] / 2) : 0
       if (lift) centre[1] += lift * p.age * p.age
       if (s.mode === 1) {
         // Stretched along the direction of travel.
@@ -741,9 +834,13 @@ class System {
         x = x * wide[0] * (r[6] < (s.flips?.[0] || 0) ? -1 : 1)
         y = y * wide[1] * (r[6] < (s.flips?.[1] || 0) ? -1 : 1)
         z = z * wide[2]
+        // Pictures and meshes turn about their pivot, which mirroring does not move. In the animated scenes the pivots are so
+        // close to the middle that it cannot be seen, and those stay as they were checked.
+        const turns = s.layer != null
+        if (turns) [x, y, z] = [x, y, z].map((v, i) => v + pivot[i] * wide[i])
         let at = [c * x - n * y, n * x + c * y, z]
         if (p.tilt) at = rotate(at, [lean * p.tilt[0], lean * p.tilt[1], 0])
-        at = at.map((v, i) => v + pivot[i] * wide[i])
+        if (!turns) at = at.map((v, i) => v + pivot[i] * wide[i])
         const offset = size(at)
         push([centre[0] + offset[0], centre[1] + offset[1]], u, v, ...spot)
       }
@@ -813,7 +910,7 @@ function fading(renderer) {
   return renderer
 }
 
-function program(gl, vs, fs) {
+export function program(gl, vs, fs) {
   const result = gl.createProgram()
   for (const [type, source] of [
     [gl.VERTEX_SHADER, vs],
@@ -860,7 +957,7 @@ function upload(gl, image, clamp, clampY, srgb, blocky) {
   return texture
 }
 
-const shaders = { add, plain, cover, masked, distort, step, water, blocks }
+const shaders = { add, plain, cover, masked, distort, step, water, blocks, multiply, swirl, smoke, splash, wave }
 const screenShaders = { screen, box, cap, finish }
 
 // Spine supplies the atlas filters and wrapping. Upload each page directly in
@@ -895,24 +992,43 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
     systems: [], overlays: [], volumes: [] }
   const home = data.rigs[model]
   if (!home) throw Error('Mismatched MemoLobby effects')
+  return prepareEffects(renderer, data, home, signal, gallery, false)
+}
+
+// Story and lobby scenes share particle simulation and material programs.
+// Each effect has its own projection so that concurrent loads cannot change the lobby camera.
+export function weatherPrograms(gl) {
+  return { box: program(gl, screenVertex, box) }
+}
+
+export async function loadWeather(gl, url, programs, signal) {
+  const response = await fetch(url, { signal })
+  if (!response.ok) throw Error('Could not load ' + url)
+  return prepareEffects({ context: { gl }, programs }, await response.json(), { position: [0, 0] }, signal, false, true)
+}
+
+async function prepareEffects(renderer, data, home, signal, gallery, weather) {
+  const origin = home.position
+  const SCREEN = weather ? CANVAS[1] / 2 : 864
+  let view = VIEW
   const files = new Map(), needed = new Set()
   for (const system of data.systems) {
     // Keep indices intact for linked emitters, but skip opening-only downloads.
     if (gallery && system.windows?.every(([, end]) => end <= 30)) continue
     for (const material of [system.material, system.trail?.material]) {
-      if (!material) continue
+      if (!material || material.shader === 'none') continue
       needed.add(material.additive || material.shader === 'blend' ? 'plain' : material.shader)
       for (const texture of Object.values(material.textures)) if (texture) files.set(texture.file, texture)
     }
   }
   const images = await Promise.all([...files].map(async ([file, settings]) => {
-    if (!/^fxtex_[0-9a-f]{24}\.png$/.test(file)) throw Error('Invalid MemoLobby texture')
+    if (!/^fxtex_[0-9a-f]{24}\.png$/.test(file)) throw Error('Invalid effects texture')
     const image = new Image()
-    image.src = '/memo-fx/' + file
+    image.src = (weather ? '/weather/' : '/memo-fx/') + file
     await image.decode()
     return { image, file, ...settings }
   }))
-  signal.throwIfAborted()
+  signal?.throwIfAborted()
   for (const spec of data.systems) spec.material.fades = spec.scaling === 1
   const systems = data.systems.map((spec) => new System(spec))
   for (const spec of data.systems)
@@ -920,7 +1036,6 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
       link.source = systems[link.system]
       link.source.fertile = true
     }
-  const origin = home.position
   const { gl } = renderer.context
   const { programs } = renderer
   const textures = new Map()
@@ -931,7 +1046,7 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
     for (const name of needed) programs[name] ??= program(gl, vertex, shaders[name])
     for (const { image, file, clamp, clampY = clamp, srgb, blocky } of images)
       textures.set(file, upload(gl, image, clamp, clampY, srgb !== false, blocky))
-    if (gl.getError() !== gl.NO_ERROR) throw Error('Could not upload MemoLobby effects')
+    if (gl.getError() !== gl.NO_ERROR) throw Error('Could not upload effects')
   } catch (error) {
     release()
     throw error
@@ -1076,8 +1191,21 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
     if (spec.scaling === 2) system.free = unit.map((n) => SCREEN / (n * (Math.hypot(a, c) || 1)))
     anchor.matrix = m
     system.home = spec.stays ? anchor : undefined
+    if (spec.along && spec.sway) {
+      // How far its source has come after some time, in units of the world.
+      const { length, frames } = spec.sway
+      system.travelled = (time) => {
+        const at = (Math.min(Math.max(time, 0), length) / length) * (frames.length - 1)
+        let far = 0
+        for (let i = 0; i < at; i++) {
+          const step = Math.hypot(frames[i + 1][3] - frames[i][3], frames[i + 1][7] - frames[i][7])
+          far += step * Math.min(1, at - i)
+        }
+        return far / SCREEN
+      }
+    }
     system.seek(age)
-    if (!system.particles.length) return
+    if (!system.particles.length || spec.material.shader === 'none') return
     const apply = (v, w, m = anchor.matrix) => m.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2] + row[3] * w)
     // With local scaling the parents decide only where the system sits. Only its own scale counts.
     const local = spec.scaling === 1
@@ -1111,7 +1239,7 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
         // Only the direction of the transforms applies, not their scale.
         ;[u, v] = apply(offset.map((n, i) => (n * (local ? spec.own[i] : 1)) / unit[i]), 0)
         const pixels = local || spec.scaling === 2 ? SCREEN : UNIT
-        if (spec.rig || spec.scaling === 2) return length ? offset[0] * (local ? spec.own[0] : 1) * pixels : [u * pixels, v * pixels]
+        if (spec.rig || weather || spec.scaling === 2) return length ? offset[0] * (local ? spec.own[0] : 1) * pixels : [u * pixels, v * pixels]
       }
       const result = [a * u + b * v, c * u + d * v]
       return length ? Math.hypot(...result) : result
@@ -1146,7 +1274,7 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
       v = material.values,
       x = material.textures
     gl.useProgram(shader.handle)
-    gl.uniform4fv(shader.at('view'), VIEW)
+    gl.uniform4fv(shader.at('view'), view)
     gl.uniform4fv(shader.at('baseColour'), material.colour)
     gl.uniform1f(shader.at('multiply'), (simple ? !material.additive && v._Float0 : v._Multiply) || 1)
     gl.uniform1f(shader.at('rgba'), v._RGBRGBA ?? 0)
@@ -1181,6 +1309,45 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
         straight: material.straight ? 1 : 0,
       }))
         gl.uniform1f(shader.at(name), setting ?? 0)
+    } else if (material.shader === 'smoke') {
+      bind(0, 'art', x._Main_TexRGBA)
+      gl.uniform2f(shader.at('mainSpeed'), v._Main_Speed_X ?? 0, v._Main_Speed_Y ?? 0)
+      gl.uniform4fv(shader.at('hot'), material.hot)
+      for (const [name, setting] of Object.entries({
+        time: t,
+        offsetUse: v._Custom_Data_MainMask_Offset_Use,
+        ownHot: v._Color_Custom_Data_Use,
+        ownGlow: v._GCustom_Data_Use,
+        ownEdge: v._BCustom_Data_Use,
+        glowFrom: v._GDisappear_Offset,
+        sharp: v._GColor_Sharpness,
+        edgeFrom: v._BDisappear_Offset,
+        shadow: v._Shadow_Value,
+        shadowColour: v._Shadow_Color_Multiply,
+      }))
+        gl.uniform1f(shader.at(name), setting ?? 0)
+    } else if (material.shader === 'splash') {
+      bind(0, 'art', x._Tex_Main)
+      const none = [0, 0, 0, 0]
+      gl.uniform4fv(shader.at('hot'), material.hot)
+      gl.uniform4fv(shader.at('offsetFrom'), material.custom.MainOffset_CD1 ?? none)
+      gl.uniform4fv(shader.at('stepFrom'), material.custom.StepValue_CD1 ?? none)
+      gl.uniform2f(shader.at('mainSpeed'), v._Main_Speed_X ?? 0, v._Main_Speed_Y ?? 0)
+      gl.uniform2f(shader.at('edges'), v._GStep_Value ?? 0, v._BStep_Value ?? 0)
+      gl.uniform2f(shader.at('shadowAt'), v._Shadow_Offset_X ?? 0, v._Shadow_Offset_Y ?? 0)
+      gl.uniform2f(shader.at('hotAt'), v._GColor_Offset_X ?? 0, v._GColor_Offset_Y ?? 0)
+      gl.uniform1f(shader.at('multiply'), v._Mutiply ?? 1)
+      for (const [name, setting] of Object.entries({
+        time: t,
+        edgeSharp: v._BStep_Glow_Value,
+        hotSharp: v._GColor_Glow_Value,
+        shadowSharp: v._Shadow_Glow_Value,
+        shadowPower: v._Shadow_Power,
+        hotPower: v._GColor_Power,
+        shadowColour: v._Shadow_Color_Multiply,
+        limit: v._Alphaclip_Value,
+      }))
+        gl.uniform1f(shader.at(name), setting ?? 0)
     } else if (material.shader === 'blocks') {
       bind(0, 'art', x._Tex_Main)
       if (!x._Tex_Main) gl.bindTexture(gl.TEXTURE_2D, blank)
@@ -1202,6 +1369,59 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
         shadow: v._Shadow_Value,
         shadowSharp: v._Shadow_Glow_Value,
         shadowColour: v._Shadow_Color_Multiply,
+      }))
+        gl.uniform1f(shader.at(name), setting ?? 0)
+    } else if (material.shader === 'wave') {
+      for (const [unit, name, texture] of [[0, 'art', x._Main_TexRGBA], [1, 'mask', x._Sub_Tex], [2, 'noise', x._Tex_Distort]]) {
+        bind(unit, name, texture)
+        if (!texture) gl.bindTexture(gl.TEXTURE_2D, blank)
+      }
+      gl.uniform4fv(shader.at('hot'), material.hot)
+      gl.uniform4fv(shader.at('ramp'), material.ramp)
+      gl.uniform2f(shader.at('mainSpeed'), v._Main_Speed_X ?? 0, v._Main_Speed_Y ?? 0)
+      gl.uniform2f(shader.at('maskSpeed'), v._Sub_Speed_X ?? 0, v._Sub_Speed_Y ?? 0)
+      gl.uniform2f(shader.at('noiseSpeed'), v._Dis_Speed_X ?? 0, v._Dis_Speed_Y ?? 0)
+      gl.uniform2f(shader.at('power'), v._Distortion_Power_X ?? 0, v._Distortion_Power_Y ?? 0)
+      gl.uniform1f(shader.at('multiply'), v._Mutiply ?? 1)
+      for (const [name, setting] of Object.entries({
+        time: t,
+        soft: material.soft ? 1 : 0,
+        customPower: v._Custom_Data_Distort_Power_Offset_Use,
+        offsetUse: v._Custom_Data_MainRB_Offset_Use,
+        ramps: v._UV_Add_Use,
+        ownFoam: v._GCustom_Data_Use,
+        ownEdge: v._BCustom_Data_Use,
+        ownShadow: v._Custom_Data_Shadow_Value_Use,
+        foamFrom: v._GDisappear_Offset,
+        edgeFrom: v._BDisappear_Offset,
+        shadow: v._Shadow_Value,
+        foamSharp: v._GColor_Sharpness,
+        edgeSharp: v._BColor_Sharpness,
+        shadowSharp: v._Shadow_Glow_Value,
+        limit: v._AlphaClip_Value,
+      }))
+        gl.uniform1f(shader.at(name), setting ?? 0)
+    } else if (material.shader === 'swirl') {
+      for (const [unit, name, texture] of [[0, 'art', x._Tex_Main], [1, 'mask', x._Tex_Mask], [2, 'noise', x._Tex_DistortRG]]) {
+        bind(unit, name, texture)
+        if (!texture) gl.bindTexture(gl.TEXTURE_2D, blank)
+      }
+      gl.uniform2f(shader.at('mainSpeed'), v._Main_Speed_X ?? 0, v._Main_Speed_Y ?? 0)
+      gl.uniform2f(shader.at('maskSpeed'), v._Mask_Speed_X ?? 0, v._Mask_Speed_Y ?? 0)
+      ;['R', 'G'].forEach((c, i) => {
+        gl.uniform4fv(shader.at('noise' + c), material.noises[i])
+        const setting = (name) => v[`_${c}Distort_${name}`] ?? 0
+        gl.uniform4f(shader.at('speed' + c), setting('Speed_X'), setting('Speed_Y'), setting('Power_X'), setting('Power_Y'))
+      })
+      for (const [name, setting] of Object.entries({
+        time: t,
+        offsetUse: v._Custom_Data_MainMask_Offset_Use,
+        mainDistort: v._Main_Distort_Use,
+        maskR: v._Mask_RDistort_Use,
+        maskG: v._Mask_GDistort_Use,
+        ownR: v._Custom_Data_RDistort_Power_Use,
+        ownG: v._Custom_Data_GDistort_Power_Use,
+        inverted: v._GDistort_invert,
       }))
         gl.uniform1f(shader.at(name), setting ?? 0)
     } else if (material.shader === 'water') {
@@ -1249,7 +1469,8 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
       gl.uniform1f(shader.at('dotted'), material.dotted ? 1 : 0)
     }
     gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    if (material.shader === 'multiply') gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE)
+    else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.bindVertexArray(array)
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STREAM_DRAW)
@@ -1339,6 +1560,23 @@ export async function loadEffects(renderer, model, data, signal, gallery) {
   }
 
   return {
+    // Only the effects of one layer, `t` seconds after they began, onto whatever is being drawn to.
+    // `place` puts it somewhere else than in the middle: x to the right and y up, in units of the canvas.
+    paint(layer, t, zoom = 1, place) {
+      const { x = 0, y = 0 } = place ?? {}
+      view = [CANVAS[0] / zoom, CANVAS[1] / zoom, -x / zoom, -y / zoom]
+      const items = []
+      for (const system of systems) if (system.spec.layer === layer) drawSystem(system, items, {}, t)
+      // Recordings of the glitch show that of equals the first is drawn last.
+      if (place) items.reverse()
+      items.sort((a, b) => a.order - b.order || a.queue - b.queue || b.depth - a.depth)
+      for (const item of items) item.draw()
+    },
+    layers: new Set(data.systems.map((spec) => spec.layer)),
+    // How long all of it lasts.
+    lasts: Math.max(0, ...data.systems.map((s) => (s.loop ? Infinity : most(s.delay) + s.length + most(s.life)))),
+    width: CANVAS[0],
+    sound: data.sound,
     view: VIEW,
     start: (name) => data.rigs[name]?.start ?? 0,
     switches: new Set(data.systems.filter((s) => s.toggle).map((s) => s.toggle[0])),

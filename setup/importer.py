@@ -147,7 +147,42 @@ def verify_emotes(folder):
     return index
 
 
-def import_emotes(project, source, python, dotnet, table_key=None):
+TONES = {'shader_' + tone + layer for tone in ('gray', 'sepia_brown', 'night_vision') for layer in ('', '_bg')}
+
+
+def verify_weather(folder):
+    names = set(json.loads((folder/'index.json').read_text()))
+    if not names or not (folder/'scanlines.png').stat().st_size:
+        raise ValueError('Missing environmental effects or radio texture.')
+    for name in names:
+        if not re.fullmatch('[a-z0-9_-]+', name):
+            raise ValueError(f'Invalid effect {name}')
+        data = json.loads((folder/f'weather_{name}.json').read_text())
+        if not data['systems'] or any(s['layer'] not in range(4) for s in data['systems']):
+            raise ValueError(f'Invalid particle system in {name}')
+        files = []
+        for system in data['systems']:
+            for material in [system['material'], system.get('trail', {}).get('material')]:
+                if material:
+                    files.extend(t['file'] for t in material['textures'].values() if t)
+        if sound := data.get('sound'):
+            files.extend([sound['file'], *sound.get('others', [])])
+        for file in files:
+            if not re.fullmatch(r'fxtex_[0-9a-f]{24}\.png|weather_[a-z0-9_-]+\.wav', file) or not (folder/file).stat().st_size:
+                raise ValueError(f'Invalid effect asset {file}')
+    return names | TONES
+
+
+def verify_scene_effects(step, effects):
+    for row in [*step.get('before', []), step]:
+        for name in [*row.get('weather', []), *(item['effect'] for item in row.get('bursts', []))]:
+            if name not in effects:
+                raise ValueError(f'Missing story effect {name}')
+        if 'camera' in row and row['camera']['width'] <= 0:
+            raise ValueError('Invalid camera width')
+
+
+def import_emotes(project, source, python, dotnet, table_key=None, weather=False):
     assets = project/'Assets'
     env = dict(os.environ, BA_RESOURCE_ROOT=str(source), PYTHONUNBUFFERED='1')
     if table_key:
@@ -156,16 +191,24 @@ def import_emotes(project, source, python, dotnet, table_key=None):
         env.setdefault('BA_TABLE_KEY', (project/'.table-format').read_text().strip())
     with tempfile.TemporaryDirectory(dir=project, prefix='.import-') as stage:
         subprocess.run([python, project/'import/emotes.py', '--tables'], cwd=stage, env=env, check=True)
+        if weather:
+            subprocess.run([python, project/'import/weather.py'], cwd=stage, env=env, check=True)
         subprocess.run([dotnet, project/'app/StoryViewer.dll', '--refresh-scripts', assets],
                        cwd=stage, env=env, check=True)
         new = Path(stage)/'Assets'
         index = verify_emotes(new/'emotes')
+        effects = verify_weather(new/'weather') if weather else None
         # A partial upgrade may only annotate existing cues. Compare every row
         # before swapping folders so that saved script offsets remain valid.
-        def without_emotes(path, check=False):
+        def without_effects(path, check=False):
             rows = json.loads(path.read_text(encoding='utf-8'))
             for step in rows:
+                if check and effects:
+                    verify_scene_effects(step, effects)
+                for field in ('camera', 'shake', 'weather', 'bursts', 'before'):
+                    step.pop(field, None)
                 for cue in step.get('cues', []):
+                    cue.pop('radio', None)
                     key = cue.pop('emote', None)
                     if check and cue.get('action') == 'em' and key not in index:
                         raise ValueError(f'Unknown emote {key} in {path.name}')
@@ -176,13 +219,13 @@ def import_emotes(project, source, python, dotnet, table_key=None):
             candidate = new/'scenes'/path.name
             if path.name.startswith('t') or path.suffix != '.json':
                 shutil.copy2(path, candidate)
-            elif not candidate.is_file() or without_emotes(path) != without_emotes(candidate, check=True):
+            elif not candidate.is_file() or without_effects(path) != without_effects(candidate, check=True):
                 raise ValueError(f'Story {path.name} differs from your library. Use the same game version or run a full import.')
         backup = project/'.backups'/f'emotes-{time.time_ns()}'
         backup.mkdir(parents=True)
         moved = []
         try:
-            for name in ('scenes', 'emotes'):
+            for name in (('scenes', 'emotes', 'weather') if weather else ('scenes', 'emotes')):
                 if (assets/name).exists():
                     (assets/name).rename(backup/name)
                 moved.append(name)
@@ -225,6 +268,7 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         run(python, project/'import/interactions.py')
         run(python, project/'import/scene_fx.py')
         run(python, project/'import/emotes.py')
+        run(python, project/'import/weather.py')
         run(python, project/'tests/verify.py')
     except BaseException:
         print(f'Import did not finish. The active library was preserved. Diagnostic files remain in {stage}', flush=True)

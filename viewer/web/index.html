@@ -12,6 +12,7 @@
     <script defer src="lobby.js"></script>
     <script defer src="memo.js"></script>
     <script defer src="actors.js"></script>
+    <script defer src="scenery.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -91,6 +92,7 @@
         <div id="background"></div>
         <canvas id="lobby" hidden aria-hidden="true"></canvas>
         <div id="cast"></div>
+        <canvas id="weather" hidden aria-hidden="true"></canvas>
         <img id="popup" hidden alt="" />
         <video id="film" playsinline hidden></video>
         <div id="location" hidden></div>
@@ -99,6 +101,9 @@
           <div id="line"></div>
           <i></i>
         </div>
+        <canvas id="downpour" hidden aria-hidden="true"></canvas>
+        <canvas id="glare" hidden aria-hidden="true"></canvas>
+        <canvas id="tint" hidden aria-hidden="true"></canvas>
         <div id="choices" hidden></div>
         <div id="battle" hidden aria-live="polite">
           <p id="battleText"></p>

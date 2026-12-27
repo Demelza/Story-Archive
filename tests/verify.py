@@ -25,6 +25,12 @@ if (assets/'fonts/story.css').is_file():
 scenes=set()
 actors=set()
 emotes = None
+weather = None
+if (assets/'weather').exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
+    from importer import verify_weather, verify_scene_effects
+    weather = verify_weather(assets/'weather')
+    print(f'Checked {len(weather)} story effects and filters.')
 emote_count = 0
 if (assets/'emotes').exists():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
@@ -65,6 +71,8 @@ for group in scenes:
     rows=read(f'scenes/{group}.json')
     assert any((s.get('text') or s.get('video')) and not s.get('branch') for s in rows),group
     for s in rows:
+        if weather:
+            verify_scene_effects(s, weather)
         lines+=bool(s.get('text'))
         if s.get('lobbyAnimation'):
             lobbies[Path(s['bg']).stem].add(s['lobbyAnimation'])

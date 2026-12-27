@@ -40,7 +40,8 @@ async function smoke() {
     await ready()
     await page.keyboard.press('Space')
     await ready()
-    await page.waitForSelector('#cast img')
+    // Arona's call uses the scanline canvas when WebGL is available.
+    await page.waitForSelector('#cast img:visible, #cast.airing + #weather:visible')
     await page.waitForFunction(() => document.querySelector('#cast img').naturalWidth > 0)
     assert.equal(await page.textContent('#speaker'), 'Arona')
     assert.equal(await page.textContent('#line'), 'Good morning, Sensei!')

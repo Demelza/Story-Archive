@@ -19,6 +19,30 @@ spec.loader.exec_module(setup)
 
 
 class SetupTests(unittest.TestCase):
+    def test_story_effects_require_complete_assets(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
+            with self.assertRaisesRegex(ValueError, 'existing imported story library'):
+                setup.main(['--story-fx-only'])
+            folder = Path(tmp)
+            (folder/'index.json').write_text('["bg_rain"]')
+            (folder/'scanlines.png').write_bytes(b'fixture')
+            texture = 'fxtex_' + '0'*24 + '.png'
+            material = {'textures': {'main': {'file': texture}}}
+            (folder/'weather_bg_rain.json').write_text(json.dumps({
+                'systems': [{'layer': 0, 'material': material}],
+                'sound': {'file': 'weather_bg_rain.wav'},
+            }))
+            with self.assertRaises(FileNotFoundError):
+                importer.verify_weather(folder)
+            (folder/texture).write_bytes(b'fixture')
+            with self.assertRaises(FileNotFoundError):
+                importer.verify_weather(folder)
+            (folder/'weather_bg_rain.wav').write_bytes(b'fixture')
+            effects = importer.verify_weather(folder)
+            importer.verify_scene_effects({'weather': ['shader_gray', 'bg_rain']}, effects)
+            with self.assertRaisesRegex(ValueError, 'Missing story effect'):
+                importer.verify_scene_effects({'before': [{'bursts': [{'effect': 'missing'}]}]}, effects)
+
     def test_emotes_only_requires_a_library(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
             with self.assertRaisesRegex(ValueError, 'existing imported story library'):

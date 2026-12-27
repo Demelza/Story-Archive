@@ -151,6 +151,16 @@ async Task Serve(HttpContext ctx)
             // Older imported libraries can still open without the optional fonts.
             if (!File.Exists(file)) return;
         }
+        else if (Regex.IsMatch(path, @"^/weather/(?:index\.json|scanlines\.png|weather_[a-z0-9_-]+\.(?:json|wav)|fxtex_[a-f0-9]{24}\.png)$"))
+        {
+            file = Path.Join(assets, path);
+            if (path == "/weather/index.json" && !File.Exists(file))
+            {
+                response.ContentType = "application/json";
+                if (request.Method == "GET") await response.WriteAsync("[]");
+                return;
+            }
+        }
         else if (Regex.IsMatch(path, @"^/emotes/(?:index\.json|motions\.css|emote_[a-z0-9_-]+\.(?:png|wav))$"))
         {
             file = Path.Join(assets, path);

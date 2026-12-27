@@ -131,7 +131,7 @@ for (let b of document.querySelectorAll('.settings'))
         save('prefs', prefs)
         settings()
         if (key === 'language') voice.pause()
-        if (key === 'reduce' && current && state.lobby) render()
+        if (key === 'reduce' && current && steps[state?.at]) render()
       }
     }
     $('full').onclick = () =>
@@ -450,6 +450,7 @@ async function openChat(ep, stories, mode = 'messages', matches = null) {
 
 // Apply commands up to a visible beat. Capture the stage at each stop for back/log.
 const initial = () => ({
+  ...scenery.initial(),
   at: -1,
   cast: {},
   leaving: {},
@@ -476,6 +477,8 @@ function cue(c, scene = state) {
         ...(same ? previous : { action: '', position: slot }),
         model: c.model,
         face: c.face || (same && previous.face) || '01',
+        radio: !!c.radio,
+        glitch: null,
         black: false,
         white: false,
       }
@@ -490,6 +493,7 @@ function cue(c, scene = state) {
     delete scene.cast[slot]
   } else if (['a', 'al', 'ar'].includes(c.action)) actor.enter = c.action
   else if (c.action === 'em') actor.emote = c.emote
+  else if (c.action === 'sig') actor.radio = true
   else if (/^m[1-5]$/.test(c.action)) {
     // Script slots identify actors throughout a scene. Movement only changes
     // their screen position. Later expressions still address the original slot.
@@ -516,11 +520,15 @@ function focusCast(step) {
 // frame without adding a row to the script or shifting saved line numbers.
 function motionWait(scene, step) {
   return step.wait > 0 && !step.text && !step.video && !scene.lobby && !step.battle &&
-    (Object.keys(scene.leaving).length > 0 || Object.values(scene.cast).some(
+    (scene.pan || scene.shake || scene.weatherChanged || scene.bursts.length ||
+     Object.keys(scene.leaving).length > 0 || Object.values(scene.cast).some(
       (actor) => actor.action || actor.enter || actor.moved || actor.emote))
 }
 function resetActions(scene) {
   scene.leaving = {}
+  scene.pan = null
+  scene.shake = scene.weatherChanged = false
+  scene.bursts = []
   for (const actor of Object.values(scene.cast)) {
     actor.action = actor.enter = actor.emote = ''
     actor.close = actor.moved = false
@@ -540,6 +548,7 @@ function advance(choice, quiet = false) {
   while (++state.at < steps.length) {
     const s = steps[state.at]
     if (s.reset) {
+      Object.assign(state, scenery.initial())
       state.cast = {}
       state.leaving = {}
       state.lobby = null
@@ -549,6 +558,7 @@ function advance(choice, quiet = false) {
     }
     if (s.branch && s.branch !== state.branch) continue
     if (s.battle) {
+      Object.assign(state, scenery.initial())
       state.cast = {}
       state.leaving = {}
       state.lobby = null
@@ -568,6 +578,7 @@ function advance(choice, quiet = false) {
     if (s.sound) state.effect = s.sound
     if (s.popup) state.popup = s.popup
     for (const c of s.cues || []) cue(c)
+    scenery.direct(state, s)
     if (s.cues || s.speaker) focusCast(s)
     if (s.type === 'place') {
       state.place = s.text
@@ -625,6 +636,7 @@ function storySteps(groups, battle) {
 }
 
 async function openStory(ep, resume = false) {
+  scenery.clear()
   castView.clear()
   castView.preload()
   lobby.close()
@@ -723,7 +735,7 @@ function schedule() {
             if ((!s.text || auto) && !$('modal').open) next()
           }
       },
-      lobby.delay ?? (!s.text ? Math.min(s.wait, 2000) : Math.max(1450, display(s.text).length * 27)),
+      lobby.delay ?? (!s.text ? (state.pan ? s.wait : Math.min(s.wait, 2000)) : Math.max(1450, display(s.text).length * 27)),
     )
   }
 }
@@ -745,6 +757,7 @@ function upcomingAssets() {
   for (let i = state.at + 1; i < steps.length && count < 3; i++) {
     const step = steps[i]
     if (step.reset) {
+      Object.assign(preview, scenery.initial())
       preview.cast = {}
       preview.leaving = {}
       preview.branch = 0
@@ -766,6 +779,7 @@ function upcomingAssets() {
     }
     if (step.popup) preview.popup = step.popup
     for (const command of step.cues || []) cue(command, preview)
+    scenery.direct(preview, step)
     if (step.type === 'place') continue
     const motion = motionWait(preview, step)
     if (
@@ -849,6 +863,7 @@ async function render() {
     img.classList.toggle('dim', !!a.dim)
     img.classList.toggle('black', !!a.black)
     img.classList.toggle('white', !!a.white)
+    img.classList.toggle('radio', !!a.radio)
     img.classList.toggle('closeup', !!a.close)
     actors.push({ img, actor: a })
   }
@@ -856,7 +871,8 @@ async function render() {
   const popup = state.popup ? image('images/' + state.popup) : null
   const badge = s.result && current.battle.badge ? image('images/' + current.battle.badge) : null
   const animation = state.lobby && !prefs.reduce ? lobby.prepare(state.lobby.model) : null
-  await Promise.allSettled([
+  const [effects] = await Promise.allSettled([
+    scenery.prepare(state, s, visible),
     storyFonts,
     animation,
     badge?.decode(),
@@ -868,6 +884,8 @@ async function render() {
   // Image rendering or LAN transfer latency can delay the beat, never its
   // character update relative to dialogue that has already started.
   castView.commit(actors)
+  if (!s.battle) scenery.camera(state, background)
+  effects.value?.()
   presentationReady()
   snapshot()
   $('back').disabled = history.length < 2
@@ -889,7 +907,6 @@ async function render() {
     preloadNext(stamp)
     return
   }
-  $('background').style.backgroundImage = 'url("' + background.src + '")'
   if (animation) lobby.show(state.lobby, s)
   else if (lobby.active || prefs.reduce) lobby.close()
   $('popup').hidden = !state.popup
@@ -967,6 +984,7 @@ function next() {
 function seek(index) {
   while (index > 0 && motionWait(history[index], steps[history[index].at])) index--
   if (index < 0) return
+  scenery.clear()
   castView.clear()
   history.length = index + 1
   delete history.at(-1).answer
@@ -976,6 +994,7 @@ function seek(index) {
   state.place = ''
 }
 async function exit() {
+  scenery.clear()
   castView.clear()
   lobby.close()
   const origin = storyOrigin
@@ -1006,6 +1025,7 @@ async function exit() {
   $('episodes').scrollTop = pos
 }
 function finish() {
+  scenery.clear()
   castView.clear()
   lobby.close()
   stopMedia()

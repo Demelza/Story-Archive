@@ -222,5 +222,5 @@ def main():
 if __name__ == '__main__':
     if '--tables' in sys.argv:
         tables(['Localize', 'LocalizeEtc', 'ScenarioCharacterName', 'ScenarioCharacterEmotion',
-                'ScenarioBGName', 'BGM', 'ScenarioScript'])
+                'ScenarioBGName', 'ScenarioBGEffect', 'BGM', 'ScenarioScript'])
     main()

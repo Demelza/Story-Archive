@@ -5,13 +5,20 @@ using static FlatRow;
 
 sealed record Episode(string Id, string Category, string Book, string Chapter, string Title,
     long[] Groups, string Art, string Icon = "", string? Kind = null, Battle? Battle = null);
-sealed record Actor(string Name, string Club, string Model);
-sealed record Cue(int Slot, string Model, string Face, string Action, string? Emote = null);
+sealed record Actor(string Name, string Club, string Model, bool Radio);
+sealed record Cue(int Slot, string Model, string Face, string Action, string? Emote = null, bool Radio = false);
+sealed record Camera(int X, int Y, int Width, int Time);
+sealed record Burst(string Effect, int Slot, int X, int Y);
 sealed class Step
 {
     public int Branch { get; set; }
     public string? Bg { get; set; }
     public string? LobbyAnimation { get; set; }
+    public string[]? Weather { get; set; }
+    public Camera? Camera { get; set; }
+    public bool Shake { get; set; }
+    public List<Burst>? Bursts { get; set; }
+    public List<Step>? Before { get; set; }
     public string? Music { get; set; }
     public string? Popup { get; set; }
     public string? Sound { get; set; }
@@ -25,8 +32,8 @@ sealed class Step
     public int Speaker { get; set; }
     public List<Cue>? Cues { get; set; }
     public int Wait { get; set; }
-    public void Cue(int slot, string model = "", string face = "", string action = "", string? emote = null) =>
-        (Cues ??= []).Add(new(slot, model, face, action, emote));
+    public void Cue(int slot, string model = "", string face = "", string action = "", string? emote = null, bool radio = false) =>
+        (Cues ??= []).Add(new(slot, model, face, action, emote, radio));
 }
 sealed class LibraryCompiler(string assets = "Assets")
 {
@@ -35,6 +42,7 @@ sealed class LibraryCompiler(string assets = "Assets")
     readonly Dictionary<int, string> names = Rows("LocalizeEtc").ToDictionary(r => r.Id(1), r => r.Text(10));
     readonly Dictionary<int, Actor> actors = [];
     readonly Dictionary<int, string> emotes = [];
+    readonly Dictionary<int, string[]> weather = [];
     readonly Dictionary<long, string> titles = [];
     readonly Dictionary<int, string> backgrounds = [];
     readonly Dictionary<int, string> lobbyAnimations = [];
@@ -56,6 +64,10 @@ sealed class LibraryCompiler(string assets = "Assets")
 
     void LoadResources()
     {
+        if (File.Exists(".import/ScenarioBGEffect.bin"))
+            foreach (var r in Rows("ScenarioBGEffect"))
+                weather[r.Id(1)] = [.. new[] { r.Text(2), r.Text(3) }.Where(s => s != "")
+                    .Select(s => s.ToLowerInvariant().Replace('.', '_'))];
         if (File.Exists(".import/ScenarioCharacterEmotion.bin"))
             foreach (var r in Rows("ScenarioCharacterEmotion"))
                 emotes[r.Id(2)] = r.Text(1).ToLowerInvariant();
@@ -64,7 +76,7 @@ sealed class LibraryCompiler(string assets = "Assets")
             string model = Leaf(r.Text(14)).Replace("characterspine_", "");
             var alternatives = new[] { model, Regex.Replace(model, @"(nd|_npc|_mask)$", ""), r.Text(11).ToLowerInvariant() };
             var sprite = alternatives.Select(x => x.EndsWith("spr") ? x : x + "_spr").FirstOrDefault(x => files.Contains($"cast/{x}.json")) ?? "";
-            actors[r.Id(1)] = new(r.Text(11), r.Text(12), sprite);
+            actors[r.Id(1)] = new(r.Text(11), r.Text(12), sprite, r.Id(13) == 1);
         }
         foreach (var r in Rows("ScenarioBGName"))
         {
@@ -92,6 +104,23 @@ sealed class LibraryCompiler(string assets = "Assets")
         }
     }
 
+    // Scenario commands and the corresponding UI_FX prefab names.
+    static readonly Dictionary<string, string> Effects = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["NKUltra"] = "nk_ultra", ["NKUltraBreak"] = "nk_ultra_break",
+        ["shot"] = "p_shot", ["shot_center"] = "p_shot_center", ["glitch"] = "p_glitch",
+        ["kei"] = "kei_emotion", ["AronaTouch"] = "arona_touch", ["PlanaTouch"] = "plana_touch"
+    };
+    static int Number(string? s) => int.TryParse(s, out int n) ? n : 0;
+    static Camera? View(string[] fields)
+    {
+        if (fields.Length < 4 || fields[2].Split(',') is not [var horizontal, var vertical] ||
+            !int.TryParse(horizontal, out int x) || !int.TryParse(vertical, out int y) ||
+            !int.TryParse(fields[3], out int width) || width <= 0) return null;
+        var duration = fields[1].Equals("move", StringComparison.OrdinalIgnoreCase) ? Number(fields.ElementAtOrDefault(4)) : 0;
+        return new(x, y, width, duration);
+    }
+
     Step Decode(FlatRow row)
     {
         var step = new Step { Branch = row.Id(2) };
@@ -102,6 +131,7 @@ sealed class LibraryCompiler(string assets = "Assets")
         }
         if (row.Id(6) != 0) step.Bg = backgrounds.GetValueOrDefault(row.Id(6));
         step.LobbyAnimation = lobbyAnimations.GetValueOrDefault(row.Id(6));
+        step.Weather = weather.GetValueOrDefault(row.Id(7));
         if (row.Id(3) != 0) step.Music = music.GetValueOrDefault(row.Id(3), "");
         if (row.Text(8) != "") step.Popup = Asset("images", Leaf(row.Text(8)), "png");
         var voice = unchecked((uint)row.Id(14)).ToString();
@@ -120,7 +150,7 @@ sealed class LibraryCompiler(string assets = "Assets")
             if (int.TryParse(cmd, out int slot) && fields.Length >= 3)
             {
                 var actor = actors.GetValueOrDefault(Hash(arg));
-                step.Cue(slot, actor?.Model ?? "", fields[2]);
+                step.Cue(slot, actor?.Model ?? "", fields[2], radio: actor?.Radio ?? false);
                 if (fields.Length > 3 && fields[3] != "")
                 {
                     step.Speaker = slot;
@@ -131,6 +161,8 @@ sealed class LibraryCompiler(string assets = "Assets")
             else if (cmd.StartsWith('#') && int.TryParse(cmd.AsSpan(1), out slot))
             {
                 var action = arg.ToLowerInvariant();
+                if (action == "fx" && fields.Length > 2 && Effects.TryGetValue(fields[2].Trim('{', '}'), out var effect))
+                    (step.Bursts ??= []).Add(new(effect, slot, 0, 0));
                 string? emote = null;
                 if (action == "em" && fields.Length > 2)
                 {
@@ -143,6 +175,12 @@ sealed class LibraryCompiler(string assets = "Assets")
             }
             else switch (cmd)
                 {
+                    case "#zmc": step.Camera = View(fields); break;
+                    case "#bgshake": step.Shake = true; break;
+                    case "#fx":
+                        if (Effects.TryGetValue(arg, out var key))
+                            (step.Bursts ??= []).Add(new(key, 0, Number(fields.ElementAtOrDefault(2)), Number(fields.ElementAtOrDefault(3))));
+                        break;
                     case "#all": if (arg.Equals("hide", StringComparison.OrdinalIgnoreCase)) step.Cue(0, action: "hide"); break;
                     case "#q":
                         step.Name = actors.GetValueOrDefault(Hash(arg))?.Name;
@@ -175,13 +213,24 @@ sealed class LibraryCompiler(string assets = "Assets")
     {
         Directory.CreateDirectory(Scenes);
         var scenes = new Dictionary<long, List<Step>>();
+        // Keep script offsets stable for existing saves. An otherwise empty row
+        // can set up the starting position of a pan on the following line.
+        var pending = new Dictionary<long, List<Step>>();
         foreach (var row in Rows("ScenarioScript"))
         {
             long id = row.Group(1);
             if (!scenes.TryGetValue(id, out var steps)) scenes[id] = steps = [];
             var s = Decode(row);
             if (s.Text != null || s.Bg != null || s.Music != null || s.Sound != null || s.Cues != null || s.Wait > 0 || s.Popup != null || s.Video != null)
+            {
+                if (pending.Remove(id, out var before)) s.Before = before;
                 steps.Add(s);
+            }
+            else if (s.Camera != null || s.Shake || s.Bursts != null || s.Weather != null)
+            {
+                if (!pending.TryGetValue(id, out var before)) pending[id] = before = [];
+                before.Add(s);
+            }
         }
         foreach (var (id, steps) in scenes)
         {

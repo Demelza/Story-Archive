@@ -536,6 +536,38 @@ select {
 #cast .white {
   filter: brightness(0) invert(1);
 }
+/* Keep a tinted portrait when WebGL is unavailable. The live scanline
+   renderer takes over only once its first frame is ready. */
+#cast .radio {
+  filter: grayscale(0.65) sepia(0.45) hue-rotate(155deg) saturate(1.7);
+}
+#cast .radio.dim {
+  filter: brightness(0.59) grayscale(0.65) sepia(0.45) hue-rotate(155deg) saturate(1.7);
+}
+#cast.airing .radio {
+  visibility: hidden;
+}
+#weather,
+#downpour,
+#glare,
+#tint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#downpour,
+#glare,
+#tint {
+  z-index: 1;
+}
+#glare {
+  mix-blend-mode: screen;
+}
+#tint {
+  mix-blend-mode: multiply;
+}
 #cast .closeup {
   scale: 1.13;
   transform-origin: 50% 30%;
