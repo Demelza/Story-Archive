@@ -22,7 +22,16 @@ Please note that the Windows build is currently untested as I don't have a Windo
 
 The reader plays the game's video files at their scripted points in main, event and relationship stories. The **Music** slider controls the soundtrack. Open Settings or the story log to pause playback. Click the video or press Space to skip it. Returning to a video with Back or Continue starts it from the beginning.
 
-If the browser blocks automatic playback, select **Play video**. Scenes rendered by the game engine have no video file to play.
+If the browser blocks automatic playback, select **Play video**.
+
+## Animated story illustrations
+
+The viewer plays Spine illustrations at their scripted points in stories and events. Opening animations, idle loops, expressions and effects use the same WebGL 2 renderer as Memorial Lobbies. Reduced motion and browsers without WebGL 2 use the still illustrations. Battles and other sequences that require the game engine are separate.
+
+Full installs include these animations. For an existing library, stop the server and use the same game version you imported originally. This also refreshes scene voice clips and emotes while preserving story positions.
+
+- Linux — `./install.sh --illustrations-only "/path/to/BlueArchive"`
+- Windows — `install.bat --illustrations-only "C:\path\to\BlueArchive"`
 
 ## Update
 

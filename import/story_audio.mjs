@@ -9,6 +9,11 @@ for (const file of fs.readdirSync(dir).filter(name => /^sc[\d_]+\.skel$/.test(na
   const atlas = new TextureAtlas(fs.readFileSync(dir + name + '.atlas', 'utf8'))
   const reader = new SkeletonBinary(new AtlasAttachmentLoader(atlas))
   const data = reader.readSkeletonData(new Uint8Array(fs.readFileSync(dir + file)))
+  if (process.argv.includes('--illustrations')) {
+    const pages = atlas.pages.map(p => p.name.replace(/\.png$/i, '').toLowerCase())
+    const animations = data.animations.map(a => a.name)
+    fs.writeFileSync(dir + name + '.rig', JSON.stringify({ pages, animations }))
+  }
   for (const animation of data.animations) {
     // The sound event and Talk marker often name the same clip. Some tracks
     // also repeat the marker at the loop boundary. Keep the first occurrence.

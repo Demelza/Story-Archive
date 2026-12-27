@@ -11,11 +11,11 @@ source = Path('.import/memories')
 dest = Path('Assets/lobbies')
 
 
-def texture(page):
+def texture(page, folder=dest):
     with (source/(page+'.rgba')).open('rb') as stream:
         size = struct.unpack('<II', stream.read(8))
         image = Image.frombytes('RGBA', size, stream.read())
-    image.save(dest/(page+'.webp'), quality=94, method=2)
+    image.save(folder/(page+'.webp'), quality=94, method=2)
 
 
 def prepare_lobby(model, rigs, voices):

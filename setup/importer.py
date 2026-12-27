@@ -28,7 +28,11 @@ def verify_memo_effects(folder, gallery):
     scenes = json.loads((folder/'index.json').read_text())
     if not scenes or not scenes.keys() <= models:
         raise ValueError('Effects index does not match the MemoLobby gallery.')
+    verify_effect_files(folder, scenes)
+    return scenes
 
+
+def verify_effect_files(folder, scenes):
     def check_textures(value):
         if isinstance(value, dict):
             if 'file' in value:
@@ -54,7 +58,35 @@ def verify_memo_effects(folder, gallery):
                 if not re.fullmatch(r'[a-z0-9_-]+_background[a-z0-9_-]*\.(?:skel|atlas|webp)', filename) or not (folder/filename).stat().st_size:
                     raise ValueError(f'Invalid background file {filename}')
         check_textures(data)
-    return scenes
+
+
+def verify_illustrations(folder):
+    models, effects = {}, {}
+    for path in folder.glob('sc*.json'):
+        model = path.stem
+        data = json.loads(path.read_text())
+        rig = data['rigs'][model]
+        if not re.fullmatch(r'sc[0-9_]+', model) or not rig['pages'] or not rig['animations']:
+            raise ValueError(f'Incomplete illustration {model}')
+        for name in [model+'.skel', model+'.atlas', *(page+'.webp' for page in rig['pages'])]:
+            if not re.fullmatch(r'sc[0-9_]+\.(?:skel|atlas|webp)', name) or not (folder/name).stat().st_size:
+                raise ValueError(f'Invalid illustration file {name}')
+        models[model] = set(rig['animations'])
+        if data.get('effects'):
+            effects[model] = data['effects']
+    if not models:
+        raise ValueError('No story illustrations found.')
+    verify_effect_files(folder, effects)
+    return models
+
+
+def verify_illustration_cue(step, models):
+    model = Path(step.get('bg', '')).stem
+    animation = step.get('illustration')
+    if not animation and not re.fullmatch(r'sc[0-9_]+', model):
+        return
+    if model not in models or not animation or (animation != 'Idle_01' and animation not in models[model]):
+        raise ValueError(f'Missing illustration or animation for {model} ({animation})')
 
 
 def import_memo_effects(project, source, python):
@@ -203,7 +235,7 @@ def verify_scene_effects(step, effects):
             raise ValueError('Invalid camera width')
 
 
-def import_emotes(project, source, python, dotnet, table_key=None, weather=False, audio_node=None):
+def import_emotes(project, source, python, dotnet, table_key=None, weather=False, audio_node=None, illustrations=False):
     assets = project/'Assets'
     env = dict(os.environ, BA_RESOURCE_ROOT=str(source), PYTHONUNBUFFERED='1')
     if table_key:
@@ -213,10 +245,12 @@ def import_emotes(project, source, python, dotnet, table_key=None, weather=False
     with tempfile.TemporaryDirectory(dir=project, prefix='.import-') as stage:
         subprocess.run([python, project/'import/emotes.py', '--tables'], cwd=stage, env=env, check=True)
         if audio_node:
-            for cmd in ([python, project/'import/memories.py', '--audio'],
-                        [audio_node, project/'import/story_audio.mjs'],
+            for cmd in ([python, project/'import/memories.py', '--illustrations' if illustrations else '--audio'],
+                        [audio_node, project/'import/story_audio.mjs', *(['--illustrations'] if illustrations else [])],
                         [python, project/'import/extras.py', '--audio']):
                 subprocess.run(cmd, cwd=stage, env=env, check=True)
+        if illustrations:
+            subprocess.run([python, project/'import/illustrations.py'], cwd=stage, env=env, check=True)
         if weather:
             subprocess.run([python, project/'import/weather.py'], cwd=stage, env=env, check=True)
         subprocess.run([dotnet, project/'app/StoryViewer.dll', '--refresh-scripts', assets],
@@ -224,6 +258,7 @@ def import_emotes(project, source, python, dotnet, table_key=None, weather=False
         new = Path(stage)/'Assets'
         if audio_node:
             verify_audio(new/'audio')
+        models = verify_illustrations(new/'illustrations') if illustrations else None
         index = verify_emotes(new/'emotes')
         effects = verify_weather(new/'weather') if weather else None
         # A partial upgrade may only annotate existing cues. Compare every row
@@ -233,8 +268,10 @@ def import_emotes(project, source, python, dotnet, table_key=None, weather=False
             for step in rows:
                 if check and effects:
                     verify_scene_effects(step, effects)
+                if check and models:
+                    verify_illustration_cue(step, models)
                 for field in ('camera', 'shake', 'weather', 'bursts', 'before', 'musicKorean',
-                              'musicEnglish', 'speech', 'speechDelay', 'speechOffset', 'emoteSound'):
+                              'musicEnglish', 'speech', 'speechDelay', 'speechOffset', 'emoteSound', 'illustration'):
                     step.pop(field, None)
                 for cue in step.get('cues', []):
                     cue.pop('radio', None)
@@ -259,6 +296,8 @@ def import_emotes(project, source, python, dotnet, table_key=None, weather=False
                 folders.append('weather')
             if audio_node:
                 folders.append('audio')
+            if illustrations:
+                folders.append('illustrations')
             for name in folders:
                 if (assets/name).exists():
                     (assets/name).rename(backup/name)
@@ -295,7 +334,8 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         run(node, project/'import/poses.mjs')
         for script in ('extras.py', 'videos.py', 'effects.py', 'battles.py', 'memories.py'):
             run(python, project/'import'/script)
-        run(node, project/'import/story_audio.mjs')
+        run(node, project/'import/story_audio.mjs', '--illustrations')
+        run(python, project/'import/illustrations.py')
         run(python, project/'import/extras.py', '--audio')
         run(node, project/'import/poses.mjs', '--memories')
         run(python, project/'import/lobbies.py')

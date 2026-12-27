@@ -3,9 +3,10 @@ const assert = require('node:assert/strict')
 const base = process.env.VIEWER_URL || 'http://127.0.0.1:48931/'
 
 async function test() {
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'] })
   try {
-    const page = await browser.newPage()
+    // These voiced scenes also run the Spine and particle renderer in software.
+    const page = await browser.newPage({ viewport: { width: 640, height: 360 } })
     page.setDefaultTimeout(7500)
     const errors = []
     page.on('pageerror', (err) => errors.push(err.stack))

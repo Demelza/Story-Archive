@@ -15,6 +15,7 @@ sealed class Step
     public int Branch { get; set; }
     public string? Bg { get; set; }
     public string? LobbyAnimation { get; set; }
+    public string? Illustration { get; set; }
     public string[]? Weather { get; set; }
     public Camera? Camera { get; set; }
     public bool Shake { get; set; }
@@ -57,6 +58,7 @@ sealed class LibraryCompiler(string assets = "Assets")
     readonly Dictionary<long, string> titles = [];
     readonly Dictionary<int, string> backgrounds = [];
     readonly Dictionary<int, string> lobbyAnimations = [];
+    readonly Dictionary<int, string> illustrations = [];
     readonly Dictionary<int, string> music = [];
     readonly Dictionary<int, string> koreanMusic = [], englishMusic = [];
     readonly Dictionary<int, SceneClip[]> sceneVoices = [];
@@ -111,6 +113,8 @@ sealed class LibraryCompiler(string assets = "Assets")
                 var name = key[8..];
                 if (name.StartsWith("sc12000_01_")) name = "sc12000_01";
                 image = Asset("images", name, "webp");
+                if (image != "" && (files.Contains($"illustrations/{name}.json") || File.Exists($"Assets/illustrations/{name}.json")))
+                    illustrations[r.Id(1)] = Pick(r.Text(6), "Idle_01");
                 if (speech?.TryGetValue(name + "/" + r.Text(6), out var track) == true)
                     sceneVoices[r.Id(1)] = track;
             }
@@ -162,6 +166,7 @@ sealed class LibraryCompiler(string assets = "Assets")
         }
         if (row.Id(6) != 0) step.Bg = backgrounds.GetValueOrDefault(row.Id(6));
         step.LobbyAnimation = lobbyAnimations.GetValueOrDefault(row.Id(6));
+        step.Illustration = illustrations.GetValueOrDefault(row.Id(6));
         step.Weather = weather.GetValueOrDefault(row.Id(7));
         step.Track = sceneVoices.GetValueOrDefault(row.Id(6));
         if (row.Id(3) != 0)

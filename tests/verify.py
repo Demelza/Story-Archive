@@ -26,6 +26,12 @@ scenes=set()
 actors=set()
 emotes = None
 weather = None
+illustrations = None
+if (assets/'illustrations').exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
+    from importer import verify_illustrations, verify_illustration_cue
+    illustrations = verify_illustrations(assets/'illustrations')
+    print(f'Checked {len(illustrations)} animated story illustrations.')
 if (assets/'weather').exists():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
     from importer import verify_weather, verify_scene_effects
@@ -76,6 +82,8 @@ for group in scenes:
     rows=read(f'scenes/{group}.json')
     assert any((s.get('text') or s.get('video')) and not s.get('branch') for s in rows),group
     for s in rows:
+        if illustrations:
+            verify_illustration_cue(s, illustrations)
         if weather:
             verify_scene_effects(s, weather)
         lines+=bool(s.get('text'))

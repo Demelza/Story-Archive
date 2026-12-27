@@ -162,6 +162,7 @@ def main(argv=None):
     mode.add_argument('--memo-fx-only', action='store_true', help='Import visual effects for an existing MemoLobbies gallery')
     mode.add_argument('--emotes-only', action='store_true', help='Refresh character motions and emotes for an existing story library')
     mode.add_argument('--audio-only', action='store_true', help='Refresh story voice clips, sound cues and music variants')
+    mode.add_argument('--illustrations-only', action='store_true', help='Add animated Spine illustrations and their voice clips')
     mode.add_argument('--story-fx-only', action='store_true', help='Refresh story effects, camera, radio, character motions and emotes')
     mode.add_argument('--battles-only', action='store_true', help='Add battle interludes to an existing library')
     parser.add_argument('--table-key', help='Override the table format key for another compatible game build')
@@ -170,7 +171,8 @@ def main(argv=None):
         raise RuntimeError('This installer currently supports Windows x64 and Linux x64.')
     from importer import locate_resource, import_assets, import_emotes, import_memo_effects, refresh_lobby_layers
     source = None
-    if (args.emotes_only or args.story_fx_only or args.audio_only) and not (ROOT/'Assets/library.json').is_file():
+    refresh_scripts = args.emotes_only or args.story_fx_only or args.audio_only or args.illustrations_only
+    if refresh_scripts and not (ROOT/'Assets/library.json').is_file():
         raise ValueError('Refreshing story scripts requires an existing imported story library.')
     if args.fonts_only and not (ROOT/'Assets/library.json').is_file():
         raise ValueError('--fonts-only requires an existing imported story library. Run the normal installer first.')
@@ -230,9 +232,10 @@ def main(argv=None):
                 env['BA_TABLE_KEY'] = args.table_key
             run([python, ROOT/'import/battles.py', '--tables'], cwd=ROOT, env=env)
             run([dotnet, ROOT/'app/StoryViewer.dll', '--battles'], cwd=ROOT)
-        elif args.emotes_only or args.story_fx_only or args.audio_only:
+        elif refresh_scripts:
             import_emotes(ROOT, source, python, dotnet, args.table_key, weather=args.story_fx_only,
-                          audio_node=node if args.audio_only else None)
+                          audio_node=node if args.audio_only or args.illustrations_only else None,
+                          illustrations=args.illustrations_only)
         elif args.memo_fx_only or args.interactions_only:
             if args.memo_fx_only:
                 import_memo_effects(ROOT, source, python)

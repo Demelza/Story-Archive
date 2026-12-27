@@ -19,6 +19,24 @@ spec.loader.exec_module(setup)
 
 
 class SetupTests(unittest.TestCase):
+    def test_illustrations_require_matching_tracks_and_textures(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
+            with self.assertRaisesRegex(ValueError, 'existing imported story library'):
+                setup.main(['--illustrations-only'])
+            folder = Path(tmp)
+            rig = {'pages': ['sc1_01_2'], 'animations': ['Idle_01', 'Talk_01_M']}
+            (folder/'sc1_01.json').write_text(json.dumps({'rigs': {'sc1_01': rig}}))
+            for ext in ('.skel', '.atlas'):
+                (folder/('sc1_01'+ext)).write_bytes(b'fixture')
+            with self.assertRaises(FileNotFoundError):
+                importer.verify_illustrations(folder)
+            (folder/'sc1_01_2.webp').write_bytes(b'fixture')
+            models = importer.verify_illustrations(folder)
+            importer.verify_illustration_cue({'bg': 'sc1_01.webp', 'illustration': 'Talk_01_M'}, models)
+            for animation in (None, 'Talk_02_M'):
+                with self.assertRaisesRegex(ValueError, 'Missing illustration'):
+                    importer.verify_illustration_cue({'bg': 'sc1_01.webp', 'illustration': animation}, models)
+
     def test_audio_update_requires_a_library_and_valid_clips(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
             with self.assertRaisesRegex(ValueError, 'existing imported story library'):

@@ -1,6 +1,6 @@
 'use strict'
 
-// Keep one lobby resident, including while advancing between its captions.
+// Story illustrations and MemoLobbies share one WebGL canvas and renderer.
 const lobby = (() => {
   const canvas = document.getElementById('lobby')
   let renderer, entry, frame, deadline, continues, effectsIndex, engine
@@ -26,7 +26,7 @@ const lobby = (() => {
     entry = null
   }
 
-  async function loadRig(name, info, signal, folder = '/lobbies/') {
+  async function loadRig(name, info, signal, folder) {
     const path = folder + name
     const [atlasFile, binary, images] = await Promise.all([
       fetch(path + '.atlas', { signal }).then((r) => r.text()),
@@ -56,7 +56,7 @@ const lobby = (() => {
       loops: data.animations.filter((track) => /^BG_Loop_/i.test(track.name)),
       scene: /_(?:scene|\d+)$/.test(name),
       skeleton: new spine.Skeleton(data),
-      idle: data.findAnimation('Idle_01') || data.findAnimation('Idle'),
+      idle: data.findAnimation('Idle_01') || data.findAnimation('Idle') || data.findAnimation('Idle_BG01'),
       intro: data.findAnimation('Start_Idle_01') ||
         data.animations.find((a) => /^start_idle_0?1$/i.test(a.name)) ||
         data.findAnimation('Start_Idle_00'),
@@ -75,13 +75,13 @@ const lobby = (() => {
     })
   }
 
-  async function sceneData(item) {
+  async function sceneData(item, effects) {
     const { signal } = item.controller
-    const file = (await effectsIndex)[item.model]
+    const file = item.illustration ? effects : (await effectsIndex)[item.model]
     signal.throwIfAborted()
     if (!file) return
     try {
-      const response = await fetch('/memo-fx/' + file, { signal })
+      const response = await fetch(item.fxFolder + file, { signal })
       if (!response.ok) throw Error('Missing MemoLobby effects')
       return await response.json()
     } catch (error) {
@@ -94,7 +94,7 @@ const lobby = (() => {
     const { signal } = item.controller
     let fx
     try {
-      fx = await engine.loadEffects(renderer, item.model, data, signal, item.gallery)
+      fx = await engine.loadEffects(renderer, item.model, data, signal, item.gallery, item.fxFolder)
     } catch (error) {
       if (signal.aborted || !data) throw error
       console.warn('MemoLobby effects unavailable', item.model, error)
@@ -110,12 +110,14 @@ const lobby = (() => {
   async function loadModel(item) {
     const { signal } = item.controller
     const ready = warm()
+    const folder = item.illustration ? '/illustrations/' : '/lobbies/'
+    const metadata = fetch(folder + item.model + '.json', { signal }).then(response => {
+      if (!response.ok) throw Error('Missing animation ' + item.model)
+      return response.json()
+    })
     const [{ rigs, voices }, data] = await Promise.all([
-      fetch('/lobbies/' + item.model + '.json', { signal }).then((response) => {
-        if (!response.ok) throw Error('Missing lobby ' + item.model)
-        return response.json()
-      }),
-      ready && sceneData(item),
+      metadata,
+      ready && (item.illustration ? metadata.then(info => sceneData(item, info.effects)) : sceneData(item)),
       ready,
     ])
     item.speech = rigs[item.model].speech
@@ -124,10 +126,10 @@ const lobby = (() => {
     if (!ready || !renderer) return
     const [backgrounds, layers] = await Promise.all([
       Promise.all(Object.entries(data?.backgrounds ?? {})
-        .map(([name, layer]) => loadRig(name, layer, signal, '/memo-fx/'))),
+        .map(([name, layer]) => loadRig(name, layer, signal, item.fxFolder))),
       Promise.all(Object.entries(rigs)
         .filter(([name]) => !item.gallery || !/_(?:scene|\d+)$/.test(name))
-        .map(([name, info]) => loadRig(name, info, signal))),
+        .map(([name, info]) => loadRig(name, info, signal, folder))),
       loadEffects(item, data),
     ])
     signal.throwIfAborted()
@@ -135,6 +137,11 @@ const lobby = (() => {
     item.named = Object.fromEntries(item.rigs.map((rig) => [rig.name, rig]))
     for (const rig of item.rigs) {
       rig.start = item.fx.start(rig.name)
+      const timeline = data?.rigs[rig.name]
+      if (item.illustration && timeline?.idle) {
+        rig.idle = rig.skeleton.data.findAnimation(timeline.idle) || rig.idle
+        rig.idleStart = timeline.idleStart
+      }
       if (item.fx.switches.has(rig.name)) {
         rig.toggles = new Map()
         rig.previous = new Map()
@@ -145,14 +152,16 @@ const lobby = (() => {
   function prepare(model, gallery = false) {
     if (entry?.model === model && entry.gallery === gallery && entry.reduce === prefs.reduce) return entry.ready
     close()
-    const item = { model, gallery, reduce: prefs.reduce, controller: new AbortController(), idleTime: 0 }
+    const illustration = /^sc[0-9_]+$/.test(model)
+    const item = { model, gallery, illustration, reduce: prefs.reduce, controller: new AbortController(), idleTime: 0,
+      fxFolder: illustration ? '/illustrations/' : '/memo-fx/' }
     entry = item
     item.ready = loadModel(item).catch((error) => {
       if (!item.controller.signal.aborted) {
         item.fx?.dispose()
         item.fx = null
         item.controller.abort()
-        console.warn('Using the Memorial Lobby still', error)
+        console.warn('Using the still for ' + model, error)
       }
     })
     return item.ready
@@ -199,11 +208,15 @@ const lobby = (() => {
     skeleton.setToSetupPose()
     skeleton.update(dt)
     const animateTrack = previous ? pose : apply
-    animateTrack(rig.idle, skeleton, item.idleTime, true)
+    const idleTime = item.illustration && item.intro ? Math.max(0, time - (rig.idleStart || 0)) : item.idleTime
+    animateTrack(rig.idle, skeleton, idleTime, true)
     for (const track of rig.loops) animateTrack(track, skeleton, item.idleTime, true)
     const local = time - (item.intro ? rig.start : 0)
     for (const track of rig.tracks ?? []) {
-      if (local >= 0 && local <= track.duration) animateTrack(track, skeleton, local, false)
+      // Short scenario tracks pan the camera or change an expression. Hold
+      // their final pose while the underlying idle animation keeps looping.
+      if (local >= 0 && (local <= track.duration || (item.illustration && !item.intro)))
+        animateTrack(track, skeleton, Math.min(local, track.duration), false)
     }
     if (rig.name === item.model && item.interact) item.moving = item.interact(skeleton, animateTrack, dt)
     if (current) {
@@ -227,6 +240,7 @@ const lobby = (() => {
     item.idleTime += dt
     // During an opening, seek the effects with the caption and offset each
     // animation by its timeline start. Gallery and talk tracks use ambient light.
+    if (item.illustration) item.trackTime = time
     const clock = item.intro ? time : 30 + item.idleTime
     item.fx.place(item.named, clock)
     // An older import may lack a numbered opening layer. Show its close-up
@@ -235,7 +249,7 @@ const lobby = (() => {
     for (const rig of item.rigs) {
       if (rig.visible) poseMemo(item, rig, dt, clock, time)
     }
-    item.fx.draw(item.named, clock)
+    item.fx.draw(item.named, clock, item.camera)
   }
 
   function cue(steps, at, branch) {
@@ -329,6 +343,34 @@ const lobby = (() => {
     animate(item, started, start, limit)
   }
 
+  function showIllustration(cue, forward, camera, step) {
+    const item = entry
+    if (!item?.rigs || item.model !== cue.model || renderer.context.gl.isContextLost()) return
+    const sameTrack = forward && item.illustrationAt === cue.at
+    let start = Math.max(cue.offset / 1000, sameTrack ? item.trackTime : 0)
+    let limit = Infinity
+    item.illustrationAt = cue.at
+    item.camera = camera
+    item.intro = cue.animation === 'Idle_01'
+    for (const rig of item.rigs) {
+      const data = rig.skeleton.data
+      const tracks = [item.intro ? rig.intro : data.findAnimation(cue.animation)]
+      if (cue.animation.endsWith('_M')) tracks.push(data.findAnimation(cue.animation.slice(0, -1) + 'A'))
+      rig.tracks = tracks.filter(Boolean)
+      // Some scripts present the name and club on their own steps. Keep
+      // the speaking pose in sync with the first spoken caption, even if
+      // the reader spent a long time on the preceding label.
+      if (rig.name === item.model && !item.intro && tracks[0]) {
+        const marker = tracks[0].timelines.flatMap(t => t.events || []).find(e => e.data.name === 'Talk')
+        if (marker && step.speech) {
+          const offset = marker.time + (step.speechOffset || 0) / 1000
+          start = sameTrack ? Math.max(item.trackTime, offset) : offset
+        } else if (marker && !cue.spoken) limit = marker.time
+      }
+    }
+    animate(item, performance.now(), start, limit)
+  }
+
   function animate(item, started, start, limit) {
     canvas.hidden = false
     let previous = started
@@ -369,7 +411,7 @@ const lobby = (() => {
     renderer = null
   })
   return {
-    cue, prepare, show, replay, warm, preload, pause, close, cancelSpeech,
+    cue, prepare, show, showIllustration, replay, warm, preload, pause, close, cancelSpeech,
     get continues() { return continues },
     get active() { return !canvas.hidden },
     get delay() { return deadline === undefined ? null : Math.max(0, deadline - performance.now()) },

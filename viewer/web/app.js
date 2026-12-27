@@ -464,6 +464,7 @@ const initial = () => ({
   branch: 0,
   bg: 'bg_black.jpg',
   lobby: null,
+  illustration: null,
   music: '',
   effects: [],
   popup: '',
@@ -528,9 +529,26 @@ function focusCast(step) {
 // frame without adding a row to the script or shifting saved line numbers.
 function motionWait(scene, step) {
   return step.wait > 0 && !step.text && !step.video && !scene.lobby && !step.battle &&
-    (step.sound || step.emoteSound || scene.pan || scene.shake || scene.weatherChanged || scene.bursts.length ||
+    (scene.illustration?.lead || step.sound || step.emoteSound || scene.pan || scene.shake || scene.weatherChanged || scene.bursts.length ||
      Object.keys(scene.leaving).length > 0 || Object.values(scene.cast).some(
       (actor) => actor.action || actor.enter || actor.moved || actor.emote))
+}
+// A single animated background can span several sound cues, captions and
+// choices. Store script time in history so Back and Continue can seek it.
+function directIllustration(scene, step, at) {
+  if (step.reset || step.battle || step.video || step.bg) {
+    scene.illustration = step.illustration
+      ? { model: step.bg.slice(0, -5), animation: step.illustration, at, offset: 0, lead: true }
+      : null
+  }
+  const cue = scene.illustration
+  if (!cue) return
+  cue.offset += cue.wait || 0
+  cue.wait = step.wait || 0
+  if (step.text) {
+    cue.lead = false
+    if (step.speech) cue.spoken = true
+  }
 }
 function resetActions(scene) {
   scene.leaving = {}
@@ -555,6 +573,8 @@ function advance(choice, quiet = false) {
   state.effects = []
   while (++state.at < steps.length) {
     const s = steps[state.at]
+    if (!s.reset && s.branch && s.branch !== state.branch) continue
+    directIllustration(state, s, state.at)
     if (s.reset) {
       Object.assign(state, scenery.initial())
       state.cast = {}
@@ -564,7 +584,6 @@ function advance(choice, quiet = false) {
       state.place = ''
       continue
     }
-    if (s.branch && s.branch !== state.branch) continue
     if (s.battle) {
       Object.assign(state, scenery.initial())
       state.cast = {}
@@ -752,7 +771,7 @@ function schedule() {
     const mediaDelay = lobby.delay ?? captionDelay
     const delay = s.text
       ? Math.max(1450, display(s.text).length * 27, mediaDelay ?? 0)
-      : mediaDelay ?? (state.pan || s.sound || s.emoteSound ? s.wait : Math.min(s.wait, 2000))
+      : mediaDelay ?? ((state.illustration && lobby.active) || state.pan || s.sound || s.emoteSound ? s.wait : Math.min(s.wait, 2000))
     function ready() {
       if (speech.pending) timer = setTimeout(ready, 100)
       else if (voice.paused || voice.ended || lobby.continues || captionDelay != null) next()
@@ -778,6 +797,8 @@ function upcomingAssets() {
   const height = $('stage').clientHeight * 1.15556
   for (let i = state.at + 1; i < steps.length && count < 3; i++) {
     const step = steps[i]
+    if (!step.reset && step.branch && step.branch !== preview.branch) continue
+    directIllustration(preview, step, i)
     if (step.reset) {
       Object.assign(preview, scenery.initial())
       preview.cast = {}
@@ -785,7 +806,6 @@ function upcomingAssets() {
       preview.branch = 0
       continue
     }
-    if (step.branch && step.branch !== preview.branch) continue
     if (step.video) {
       storyVideo.preload(videos[step.video])
       break
@@ -799,8 +819,11 @@ function upcomingAssets() {
       changed = preview.bg !== step.bg
       if (changed) preview.leaving = {}
       preview.bg = step.bg
-      if (step.lobbyAnimation && isRelationship(current) && !state.lobby && !prefs.reduce)
+      if ((step.illustration || (step.lobbyAnimation && isRelationship(current))) &&
+          !state.lobby && !state.illustration && !prefs.reduce) {
         lobby.prepare(step.bg.slice(0, -5))
+        break
+      }
     }
     if (step.popup) preview.popup = step.popup
     for (const command of step.cues || []) cue(command, preview)
@@ -895,7 +918,8 @@ async function render(forward = false) {
   const background = image('images/' + state.bg)
   const popup = state.popup ? image('images/' + state.popup) : null
   const badge = s.result && current.battle.badge ? image('images/' + current.battle.badge) : null
-  const animation = state.lobby && !prefs.reduce ? lobby.prepare(state.lobby.model) : null
+  const scene = state.illustration || state.lobby
+  const animation = scene && !prefs.reduce ? lobby.prepare(scene.model) : null
   const [effects] = await Promise.allSettled([
     scenery.prepare(state, s, visible),
     storyFonts,
@@ -941,7 +965,8 @@ async function render(forward = false) {
     preloadNext(stamp)
     return
   }
-  if (animation) lobby.show(state.lobby, s)
+  if (animation && state.illustration) lobby.showIllustration(state.illustration, forward, state.camera, s)
+  else if (animation) lobby.show(state.lobby, s)
   else if (lobby.active || prefs.reduce) lobby.close()
   $('popup').hidden = !state.popup
   if (state.popup) $('popup').src = '/images/' + state.popup
@@ -979,16 +1004,20 @@ async function render(forward = false) {
     }
   }
   if (!centered && !choices.length && text && Number(prefs.speed) > 0 && !prefs.reduce) {
-    let n = 0
+    // Busy WebGL frames can delay a timer tick. Keep the text reveal on
+    // the same real-time clock as the voice and the scene animation.
+    const started = performance.now()
+    const speed = Number(prefs.speed)
     line.textContent = ''
     typing = setInterval(() => {
-      line.textContent = full.slice(0, ++n)
+      const n = Math.round((performance.now() - started) / speed)
+      line.textContent = full.slice(0, n)
       if (n >= full.length) {
         clearInterval(typing)
         typing = null
         schedule()
       }
-    }, Number(prefs.speed))
+    }, speed)
   }
   schedule()
   preloadNext(stamp)

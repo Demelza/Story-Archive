@@ -416,6 +416,7 @@ class Scene:
                 owner = game.follow(value, 'm_GameObject') if value.type.name != 'GameObject' else value
                 binds[key.path_id] = self.node(owner)
         self.windows, self.clips, self.curves = {}, [], {}
+        self.idles = {}
         for pointer in game.tree(asset)['m_Tracks']:
             track = game.deref(asset, pointer)
             tree = game.tree(track) if track else {}
@@ -443,6 +444,11 @@ class Scene:
                         self.windows.setdefault(target, []).append([start, end])
                 elif 'template' in settings and bound:
                     self.clips.append((bound, start, end))
+                    # The scenario table calls every opening Idle_01. Some
+                    # backgrounds use a different loop on the Unity timeline.
+                    name = clip.get('m_DisplayName', '').split('-')[-1]
+                    if re.fullmatch(r'Idle_(?:BG)?\d+', name, re.I):
+                        self.idles[bound] = (name, start)
 
     def texture(self, material, pointer):
         obj = self.game.deref(material, pointer['m_Texture'])
@@ -782,6 +788,8 @@ class Scene:
                 # When the game shows the rig, and its size next to the closeup's (x and y).
                 'active': self.curves.get((rig, IS_ACTIVE)),
                 'zoom': [scaled(self.curves.get((rig, 3)), rig, i, home.scale[i]) for i in (0, 1)]}
+            if rig in self.idles and re.fullmatch(r'sc[0-9_]+', rig.name, re.I):
+                info['idle'], info['idleStart'] = self.idles[rig]
             if keyed:  # Pages whose pure green stands for a glowing colour.
                 info['keyed'] = keyed
         for node in self.nodes:
@@ -831,7 +839,7 @@ def scaled(curves, node, axis, unit):
     return [[key[0]] + [v/unit for v in key[1:]] for key in keys]
 
 
-def extra_backgrounds(game, rigs):
+def extra_backgrounds(game, rigs, folder=out):
     """Some background rigs (Hoshino's aquarium) use a separate *_background atlas."""
     layers = {}
     for name in rigs:
@@ -854,14 +862,14 @@ def extra_backgrounds(game, rigs):
         for page in pages:
             if not re.fullmatch(r'[a-z0-9_-]+', page):
                 raise ValueError(f'Unexpected page {page}')
-            textures[page].image.save(out/(page+'.webp'), quality=94, method=2)
+            textures[page].image.save(folder/(page+'.webp'), quality=94, method=2)
         for filename, content in texts.items():
-            (out/filename).write_bytes(content)
+            (folder/filename).write_bytes(content)
         layers[name] = {'pages': pages}
     return layers
 
 
-def export_bundle(path, index, models):
+def export_bundle(path, index, models, folder=out):
     """Export every directed scene in one prefab bundle. Returns {closeup rig: file}."""
     probe = load_bundle(path)
     if not any(o.type.name == 'PlayableDirector' for o in probe.objects):
@@ -877,7 +885,7 @@ def export_bundle(path, index, models):
         if not directors:
             continue
         try:
-            scene = Scene(game, prefab, directors[0])
+            scene = Scene(game, prefab, directors[0], folder)
             data = scene.export(models)
         except Exception as error:
             print('Skipping effects of', prefab.name, repr(error), flush=True)
@@ -888,11 +896,11 @@ def export_bundle(path, index, models):
         if not closeup:
             continue
         file = f'fx_{closeup}.json'
-        if not scene.clips and (out/file).is_file():
+        if not scene.clips and (folder/file).is_file():
             continue  # Two prefabs share this rig. The one with an opening counts.
-        if layers := extra_backgrounds(game, data['rigs']):
+        if layers := extra_backgrounds(game, data['rigs'], folder):
             data['backgrounds'] = layers
-        (out/file).write_text(json.dumps(data, separators=(',', ':')))
+        (folder/file).write_text(json.dumps(data, separators=(',', ':')))
         done[closeup] = file
         if scene.unsupported:
             print(f'{prefab.name}: not reproduced yet: {", ".join(sorted(scene.unsupported))}', flush=True)

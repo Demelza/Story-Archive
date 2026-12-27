@@ -22,7 +22,7 @@ if __name__=='__main__':
     out.mkdir(exist_ok=True,parents=True)
     with ProcessPoolExecutor(max_workers=min(os.cpu_count() or 2,4)) as pool:
         paths=sorted(root.glob('*/Windows/*-spinelobbies-*.bundle'))
-        if '--audio' in sys.argv:
+        if '--audio' in sys.argv or '--illustrations' in sys.argv:
             paths=sorted(root.glob('*/Windows/*spinebackground-spinebg-*.bundle'))
         elif len(sys.argv) > 1:
             models = set(sys.argv[1:])

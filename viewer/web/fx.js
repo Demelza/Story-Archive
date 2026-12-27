@@ -986,13 +986,13 @@ export function createRenderer(canvas, gl) {
 
 // Decode everything before allocating GL resources. An exit, failed fetch or
 // late decode must never upload a texture into the next lobby.
-export async function loadEffects(renderer, model, data, signal, gallery) {
+export async function loadEffects(renderer, model, data, signal, gallery, folder = '/memo-fx/') {
   // An older library can still draw the imported Spine layers through the same pipeline.
   data ??= { rigs: { [model]: { position: [0, 0], queues: {}, start: 0 } },
     systems: [], overlays: [], volumes: [] }
   const home = data.rigs[model]
   if (!home) throw Error('Mismatched MemoLobby effects')
-  return prepareEffects(renderer, data, home, signal, gallery, false)
+  return prepareEffects(renderer, data, home, signal, gallery, false, folder)
 }
 
 // Story and lobby scenes share particle simulation and material programs.
@@ -1007,7 +1007,7 @@ export async function loadWeather(gl, url, programs, signal) {
   return prepareEffects({ context: { gl }, programs }, await response.json(), { position: [0, 0] }, signal, false, true)
 }
 
-async function prepareEffects(renderer, data, home, signal, gallery, weather) {
+async function prepareEffects(renderer, data, home, signal, gallery, weather, folder) {
   const origin = home.position
   const SCREEN = weather ? CANVAS[1] / 2 : 864
   let view = VIEW
@@ -1024,7 +1024,7 @@ async function prepareEffects(renderer, data, home, signal, gallery, weather) {
   const images = await Promise.all([...files].map(async ([file, settings]) => {
     if (!/^fxtex_[0-9a-f]{24}\.png$/.test(file)) throw Error('Invalid effects texture')
     const image = new Image()
-    image.src = (weather ? '/weather/' : '/memo-fx/') + file
+    image.src = (weather ? '/weather/' : folder) + file
     await image.decode()
     return { image, file, ...settings }
   }))
@@ -1601,7 +1601,16 @@ async function prepareEffects(renderer, data, home, signal, gallery, weather) {
         rig.visible = Math.abs(dx) < 2000 && Math.abs(dy) < 2000 && (!info.active || track(info.active, t) > 0.5)
       }
     },
-    draw(rigs, t) {
+    draw(rigs, t, camera) {
+      // Apply the story crop before rendering so the skeleton and particles
+      // stay sharp and move together. MemoLobbies use the full viewport.
+      if (camera && (camera.width !== 3160 || camera.x || camera.y)) {
+        const unit = VIEW[0] / 3160
+        view = [camera.width * unit, camera.width * unit * 9 / 16,
+          VIEW[2] + camera.x * unit, VIEW[3] + camera.y * unit]
+      } else view = VIEW
+      renderer.camera.position.set(view[2], view[3], 0)
+      renderer.camera.setViewport(view[0], view[1])
       const canvas = renderer.canvas
       if (canvas.width !== width || canvas.height !== height) {
         ;({ width, height } = canvas)
