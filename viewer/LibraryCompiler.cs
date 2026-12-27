@@ -455,7 +455,8 @@ sealed class LibraryCompiler
                     [id], Cover("SpecialOperation_Volume_Series2_1"), bannerKey: "special-operation-act2-volume1");
                 continue;
             }
-            string label = id switch { < 100 => "Other scenes", < 1000 => "Activities", >= 80000000000 and < 90000000000 or >= 10000000 and < 20000000 => "Event extras", _ => "Additional scenes" };
+            string? label = id switch { < 100 => "Other scenes", < 1000 => "Activities", >= 80000000000 and < 90000000000 or >= 10000000 and < 20000000 => "Event extras", _ => null };
+            if (label is null) continue; // "Additional scenes" are intentionally hidden
             Add($"x{id}", "Extras", label, $"Scenes {id / 100000 * 100000}–{id / 100000 * 100000 + 99999}", "", [id]);
         }
         BattleIndex.Write(library, Options);
