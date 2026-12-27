@@ -142,6 +142,10 @@ let episodes = [],
   list = []
 if (selection.category === 'Special Operations') selection.category = 'Main Story'
 if (selection.category === 'Relationships') selection.category = 'MomoTalk'
+if (/^Act \d+ · /.test(selection.book || '')) {
+  selection.act = Number(selection.book.match(/^Act (\d+) · /)[1])
+  selection.book = selection.book.replace(/^Act \d+ · /, '')
+}
 const isChat = (ep) => ep?.kind === 'chat' || (ep?.id.startsWith('t') && !ep.groups.length)
 const isRelationship = (ep) => ep?.kind === 'relationship' || ep?.id.startsWith('r')
 let current,
@@ -231,9 +235,16 @@ function updateResume() {
 }
 function select(ep) {
   $('query').value = ''
-  selection = { category: ep.category, book: ep.book, chapter: ep.chapter }
+  selection = { category: ep.category, book: ep.book, chapter: ep.chapter, act: actNumber(ep) }
   return renderLibrary(true)
 }
+const actNumber = (episode) => {
+  const keyedAct = episode.bannerKey?.match(/(?:^|-)act(\d+)(?:-|$)/)?.[1]
+  const titledAct = episode.book.match(/^Act (\d+) · /)?.[1]
+  return Number(keyedAct || titledAct || (episode.category === 'Main Story' ? 1 : 0)) || null
+}
+const shelfId = (episode) => `${episode.category}|${actNumber(episode) || ''}|${episode.book}`
+const volumeTitle = (book) => book.replace(/^Act \d+ · /, '')
 const art = {
   'act1-volume1': ['bg_cs_pv_24', ''],
   'act1-volume2': ['bg_gamedevroom', ''],
@@ -348,8 +359,8 @@ async function renderLibrary(scroll = false) {
       ? [e.book, e.chapter, e.title, e.id, e.groups.join(' ')].join(' ').toLowerCase().includes(q)
       : e.category === cat,
   )
-  const shelves = Map.groupBy(all, (e) => e.category + '|' + e.book)
-  let key = cat + '|' + selection.book
+  const shelves = Map.groupBy(all, shelfId)
+  let key = `${cat}|${selection.act ?? (cat === 'Main Story' ? 1 : '')}|${selection.book}`
   if (!shelves.has(key)) key = shelves.keys().next().value
   const side = $('books')
   side.replaceChildren()
@@ -364,18 +375,28 @@ async function renderLibrary(scroll = false) {
     first = group[0]
   selection.category = first.category
   selection.book = first.book
+  selection.act = actNumber(first)
   const chapters = distinct(group.map((e) => e.chapter))
   if (first.category === 'MomoTalk') {
     if (!['Messages', 'Relationship Stories'].includes(selection.chapter)) selection.chapter = 'Messages'
   } else if (!chapters.includes(selection.chapter)) selection.chapter = chapters[0]
   if (!q) save('shelf', selection)
-  for (const [id, items] of shelves) {
+  const shelfEntries = [...shelves]
+  if (cat === 'Main Story')
+    shelfEntries.sort(([a], [b]) => Number(a.split('|')[1] || 99) - Number(b.split('|')[1] || 99))
+  let shownAct = null
+  for (const [id, items] of shelfEntries) {
     const e = items[0],
       student = e.category === 'MomoTalk'
+    const act = cat === 'Main Story' ? actNumber(e) : null
+    if (act && act !== shownAct) {
+      side.append(element('div', `Act ${act}`, 'act-heading'))
+      shownAct = act
+    }
     const b = button(
       '',
       () => {
-        selection = { category: e.category, book: e.book }
+        selection = { category: e.category, book: e.book, act: actNumber(e) }
         renderLibrary()
       },
       'book' + (id === key ? ' selected' : '') + (student ? ' student' : ''),
@@ -383,7 +404,7 @@ async function renderLibrary(scroll = false) {
     const thumb = e.art || e.icon
     const pic = thumb ? image('covers/' + thumb) : element('div', e.book[0], 'placeholder')
     pic.loading = 'lazy'
-    const title = element('span', e.book)
+    const title = element('span', volumeTitle(e.book))
     if (!student || q)
       title.prepend(element('small', q ? e.category.toUpperCase() : items.length + ' EPISODES'))
     b.append(pic, title)

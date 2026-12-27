@@ -367,7 +367,6 @@ sealed class LibraryCompiler
             var volume = (second ? "Series2_" : "") + v;
             string book = Pick(Loc($"{kind}_Volume_Title_{volume}"), kind == "Prologue" ? "Prologue" : null,
                 kind == "SpecialOperation" ? second ? "Lore Pursuit" : "Decagrammaton" : null, $"Volume {v}");
-            if (second) book = "Act 2 · " + book;
             string? bannerKey = kind switch
             {
                 "Main" => book.StartsWith("Final:", StringComparison.Ordinal) ? "act1-final" : $"act{(second ? 2 : 1)}-volume{v}",
@@ -450,7 +449,8 @@ sealed class LibraryCompiler
             }
             if (id / 10000000 == 90101)
             {
-                Add($"x{id}", "Main Story", "Act 2 · Ex. Lore Pursuit", "Field stories", $"Scene {id % 10000000:0000000}", [id], Cover("SpecialOperation_Volume_Series2_1"));
+                Add($"x{id}", "Main Story", "Ex. Lore Pursuit", "Field stories", $"Scene {id % 10000000:0000000}",
+                    [id], Cover("SpecialOperation_Volume_Series2_1"), bannerKey: "special-operation-act2-volume1");
                 continue;
             }
             string label = id switch { < 100 => "Other scenes", < 1000 => "Activities", >= 80000000000 and < 90000000000 or >= 10000000 and < 20000000 => "Event extras", _ => "Additional scenes" };

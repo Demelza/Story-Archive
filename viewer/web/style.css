@@ -188,6 +188,22 @@ nav .selected {
   flex-direction: column;
   gap: 12px;
 }
+.act-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding-top: 8px;
+  color: var(--ink);
+  font-size: clamp(14px, 1.26vw, 20px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.act-heading::after {
+  content: '';
+  flex: 1;
+  border-top: 3px solid var(--ink);
+}
 .book {
   display: flex;
   position: relative;

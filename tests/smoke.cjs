@@ -37,6 +37,13 @@ async function smoke() {
       ]),
       [true, true],
     )
+    assert.deepEqual(await page.locator('#books .act-heading').allTextContents(), ['Act 1', 'Act 2'])
+    assert.equal(
+      await page.locator('#books .book > span').evaluateAll((titles) =>
+        titles.some((title) => /^Act \d+ · /.test(title.textContent.trim())),
+      ),
+      false,
+    )
     await page.locator('#books button').filter({ hasText: '1. Foreclosure Task Force' }).click()
     const chapterBanner = await page.evaluate(() => {
       const options = [...$('chapter').options]
