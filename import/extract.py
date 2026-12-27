@@ -116,8 +116,14 @@ def media():
             if len(data)-i != int.from_bytes(data[-4:],'little')+4:
                 raise ValueError(f'Catalog mismatch in {f}')
             print(f.name,len(files),flush=True)
-    shutil.copyfile(stream/'Audio/BGM/Theme_01.ogg',out/'music/theme_01.ogg')
-    shutil.copyfile(stream/'Audio/BGM/Theme_12.ogg',out/'music/theme_12.ogg')
+    # Themes come from the extracted BGM bundle; loose files are only a fallback.
+    for name in ('theme_01.ogg','theme_12.ogg'):
+        target=out/'music'/name
+        loose=stream/'Audio/BGM'/name.capitalize()
+        if not target.is_file() and loose.is_file():
+            shutil.copyfile(loose,target)
+        if not target.is_file():
+            print(f'Warning: {name} was not found in the extracted music', flush=True)
 
 if __name__=='__main__':
     tables()
