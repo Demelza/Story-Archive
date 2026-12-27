@@ -1915,7 +1915,9 @@ $('film').onerror = () => {
   schedule()
 }
 $('stage').onclick = (e) => {
-  if (!e.target.closest('button')) next()
+  if (e.target.closest('button')) return
+  if (current && isCutscene(steps[state.at])) next(true)
+  else next()
 }
 $('exit').onclick = exit
 $('back').onclick = back
