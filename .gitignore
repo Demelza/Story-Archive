@@ -1,6 +1,9 @@
 /BlueArchive/
 /Assets/
 /Assets.previous/
+/UserAssets/settings.json*
+/UserAssets/Cutscenes/*
+!/UserAssets/Cutscenes/README.md
 /app/
 /.import/
 /.venv/

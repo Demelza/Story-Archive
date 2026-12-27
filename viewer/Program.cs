@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 if (args.Contains("--check-runtime"))
@@ -45,6 +46,10 @@ if (args.Contains("--compile"))
     new LibraryCompiler().Compile();
     return;
 }
+// Recordings of the in-game cutscenes, supplied by the user.
+string cutscenes = Path.GetFullPath(Path.Combine("UserAssets", "Cutscenes"));
+string settings = Path.GetFullPath(Path.Combine("UserAssets", "settings.json"));
+var writing = new SemaphoreSlim(1);
 string assets = Path.GetFullPath(args.FirstOrDefault(x => !x.StartsWith("--")) ?? "Assets");
 if (!File.Exists(Path.Combine(assets, "library.json")))
 {
@@ -116,12 +121,18 @@ async Task Serve(HttpContext ctx)
     var request = ctx.Request;
     try
     {
-        if (request.Method is not ("GET" or "HEAD") || (!lan && request.Host.Value != $"127.0.0.1:{port}"))
+        bool put = request.Method == "PUT" && request.Path == "/settings";
+        if (!(put || request.Method is "GET" or "HEAD") || (!lan && request.Host.Value != $"127.0.0.1:{port}"))
         { response.StatusCode = 403; return; }
         string path = request.Path.Value ?? "/";
         if (path == "/") path = "/index.html";
         response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
         response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+        if (path == "/settings")
+        {
+            await Settings(ctx, put);
+            return;
+        }
         var pose = Regex.Match(path, @"^/pose/([a-z0-9_-]+)/([a-zA-Z0-9_-]+)\.webp$");
         if (pose.Success)
         {
@@ -155,9 +166,18 @@ async Task Serve(HttpContext ctx)
             if (relative.Contains("..") || relative.Count(c => c == '/') > 1) { response.StatusCode = 400; return; }
             file = Path.Join(assets, relative);
         }
+        else if (Regex.Match(path, @"^/cutscenes/([a-zA-Z0-9_]+)$") is { Success: true } cutscene)
+        {
+            // Looked up each time, so new files work without a restart.
+            response.Headers["Cache-Control"] = "no-cache";
+            file = !Directory.Exists(cutscenes) ? "" : Directory.EnumerateFiles(cutscenes)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".webm" or ".mp4"
+                    && Path.GetFileNameWithoutExtension(f).Equals(cutscene.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
+                .OrderDescending(StringComparer.OrdinalIgnoreCase).FirstOrDefault() ?? "";
+        }
         else { response.StatusCode = 404; return; }
         if (!File.Exists(file)) { response.StatusCode = 404; return; }
-        response.ContentType = Path.GetExtension(file) switch
+        response.ContentType = Path.GetExtension(file).ToLowerInvariant() switch
         {
             ".html" => "text/html; charset=utf-8",
             ".js" => "text/javascript",
@@ -168,6 +188,7 @@ async Task Serve(HttpContext ctx)
             ".wav" => "audio/wav",
             ".ogg" => "audio/ogg",
             ".mp4" => "video/mp4",
+            ".webm" => "video/webm",
             ".ttf" => "font/ttf",
             ".atlas" => "text/plain; charset=utf-8",
             ".skel" => "application/octet-stream",
@@ -204,4 +225,58 @@ async Task Serve(HttpContext ctx)
     }
     catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
     catch (Exception e) { Console.Error.WriteLine(e.Message); if (!response.HasStarted) response.StatusCode = 500; }
+}
+
+// The reader's settings, for this computer only: other devices on the network keep their own in the browser.
+async Task Settings(HttpContext ctx, bool put)
+{
+    var response = ctx.Response;
+    response.Headers["Cache-Control"] = "no-store";
+    if (ctx.Connection.RemoteIpAddress is not { } from || !(IPAddress.IsLoopback(from) || from.IsIPv4MappedToIPv6 && IPAddress.IsLoopback(from.MapToIPv4()))
+        || ctx.Request.Host.Host is not ("127.0.0.1" or "localhost"))
+    { response.StatusCode = 403; return; }
+    if (put)
+    {
+        var buffer = new byte[16384];
+        int size = await ctx.Request.Body.ReadAtLeastAsync(buffer, buffer.Length, false);
+        if (ctx.Request.ContentType != "application/json" || size == buffer.Length) { response.StatusCode = 400; return; }
+        string text;
+        try
+        {
+            using var sent = JsonDocument.Parse(buffer.AsMemory(0, size));
+            if (sent.RootElement.ValueKind != JsonValueKind.Object) { response.StatusCode = 400; return; }
+            text = JsonSerializer.Serialize(sent.RootElement, new JsonSerializerOptions
+            { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        }
+        catch (JsonException) { response.StatusCode = 400; return; }
+        await writing.WaitAsync();
+        try
+        {
+            // Written beside the old file first, so that a crash cannot leave half of one.
+            Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+            await File.WriteAllTextAsync(settings + ".tmp", text + "\n");
+            File.Move(settings + ".tmp", settings, true);
+            response.StatusCode = 204;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Cannot save {settings}: {e.Message}");
+            response.StatusCode = 500;
+        }
+        finally { writing.Release(); }
+        return;
+    }
+    string stored = "{}";
+    if (!Path.Exists(settings)) { response.StatusCode = 204; return; }
+    try
+    {
+        // Forgiving about the slips that people make in a text editor.
+        using var file = JsonDocument.Parse(await File.ReadAllTextAsync(settings),
+            new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        stored = JsonSerializer.Serialize(file.RootElement);
+    }
+    catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+    { Console.Error.WriteLine($"Using default settings, cannot read {settings}: {e.Message}"); }
+    response.ContentType = "application/json";
+    if (ctx.Request.Method == "GET") await response.WriteAsync(stored);
 }

@@ -504,7 +504,20 @@ select {
 }
 #film {
   background: black;
-  z-index: 3;
+  z-index: 4;
+}
+/* In place of an in-game cutscene without a recording. */
+#cutscene {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  background: black;
+  font-size: 2.45cqw;
+}
+#cutscene[hidden] {
+  display: none;
 }
 #cast img {
   position: absolute;

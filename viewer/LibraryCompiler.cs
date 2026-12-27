@@ -268,7 +268,10 @@ sealed class LibraryCompiler
                     case "#clearst": step.Clear = true; break;
                     case "#hidetextbox": step.Boxless = true; break;
                     case "#wait": if (int.TryParse(arg, out int ms)) step.Wait = ms; break;
-                    case "#video": case "#videons": case "#videons2": step.Video = Leaf(arg); break;
+                    case "#video": case "#videons": case "#videons2":
+                    // Scenes that the game draws in 3D, such as ScCutScene_13000_01. The player shows a recording instead.
+                    // Some of these rows repeat the command as their text.
+                    case "#timeline": case "#timelinens": step.Video = Leaf(arg); step.Text = null; break;
                 }
         }
         return step;

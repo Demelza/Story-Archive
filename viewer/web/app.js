@@ -11,15 +11,71 @@ const storyFonts = Promise.allSettled([
   document.fonts.load('400 32px "Archive Story"'),
   document.fonts.load('700 32px "Archive Story"'),
 ])
-const prefs = read('prefs', {
+const prefs = {
   username: '',
   volume: 0.22,
   effects: 0.32,
   voice: 0.8,
-  language: 'both',
+  language: 'jp',
   speed: 22,
   reduce: false,
-})
+}
+// Settings are kept in UserAssets/settings.json. People may edit that file, so anything in it that makes no sense is
+// left at its default.
+const level = (v) => v >= 0 && v <= 1
+const sensible = {
+  username: (v) => v.length <= 24,
+  volume: level,
+  effects: level,
+  voice: level,
+  language: (v) => ['both', 'jp', 'kr', 'off'].includes(v),
+  speed: (v) => [42, 22, 10, 0].includes(v),
+  reduce: () => true,
+}
+function adopt(stored) {
+  for (const key of Object.keys(prefs)) {
+    let value = stored?.[key]
+    // Earlier versions stored numbers as text.
+    if (typeof prefs[key] === 'number' && typeof value === 'string' && value.trim()) value = Number(value)
+    if (typeof value === typeof prefs[key] && sensible[key](value)) prefs[key] = value
+  }
+}
+// Whatever is wrong with the settings, the library must still open.
+async function loadPrefs() {
+  try {
+    const answer = await fetch('/settings')
+    const missing = answer.status === 204
+    if (answer.ok && !missing) return adopt(await answer.json())
+    const kept = read('prefs', null)
+    if (!kept) return
+    // No file yet: take over what earlier versions kept in the browser, where "any" was only the default voice.
+    if (missing && kept.language === 'both') delete kept.language
+    adopt(kept)
+    if (missing) await writePrefs()
+  } catch (error) {
+    console.warn('Settings could not be read', error)
+  }
+}
+let writing = 0
+async function writePrefs() {
+  clearTimeout(writing)
+  writing = 0
+  const answer = await fetch('/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(prefs),
+    keepalive: true,
+  }).catch(() => null)
+  // Other devices on the network keep settings of their own, in the browser.
+  if (answer?.ok) localStorage.removeItem('archive.prefs')
+  else save('prefs', prefs)
+}
+// Sliders change many times a second.
+function savePrefs() {
+  clearTimeout(writing)
+  writing = setTimeout(writePrefs, 300)
+}
+window.addEventListener('pagehide', () => writing && writePrefs())
 const named = (s) => (s || '').replace(/\[USERNAME\]\s*/gi, prefs.username ? prefs.username + ' ' : '')
 const display = (s) => named(s).trim()
 const element = (tag, text, cls) => {
@@ -101,7 +157,6 @@ let current,
   locationTimer,
   frameId = 0,
   presenting = false
-prefs.effects ??= 0.32
 const fx = new Audio(),
   bgm = new Audio(),
   voice = new Audio(),
@@ -124,7 +179,9 @@ function modal(title) {
 $('close').onclick = () => $('modal').close()
 $('modal').onclose = () => {
   if (panning?.playState === 'paused') panning.play()
-  if (current) schedule()
+  // A film that ended behind the dialog still has to move on.
+  if (current && !$('film').hidden && $('film').ended) next(true)
+  else if (current) schedule()
 }
 for (let b of document.querySelectorAll('.settings'))
   b.onclick = () => {
@@ -135,8 +192,8 @@ for (let b of document.querySelectorAll('.settings'))
         attr = key === 'reduce' ? 'checked' : 'value'
       input[attr] = prefs[key]
       input.oninput = () => {
-        prefs[key] = input[attr]
-        save('prefs', prefs)
+        prefs[key] = typeof prefs[key] === 'number' ? Number(input[attr]) : input[attr]
+        savePrefs()
         settings()
         if (key === 'language') voice.pause()
       }
@@ -551,6 +608,9 @@ function light({ cues = [], speaker, name, text, type, timed }, scene) {
     else if (anew) actor.dim = true
   }
 }
+// The files of a film: picture and sound. In-game cutscenes are recordings that the reader has put in UserAssets/Cutscenes.
+const isCutscene = (s) => /^sccutscene_/.test(s.video ?? '')
+const footage = (s) => (isCutscene(s) ? ['cutscenes/' + s.video] : videos[s.video]?.map((name) => name && 'video/' + name))
 function advance(choice, quiet = false, hurry = false) {
   if (presenting && !quiet) return
   if (state.at >= steps.length) return
@@ -637,7 +697,7 @@ function advance(choice, quiet = false, hurry = false) {
     }
     if (
       s.text ||
-      videos[s.video] ||
+      footage(s) ||
       // A click ends all pauses up to the next picture or move of the camera.
       (pauses(state.at, state) && !(hurry && !s.bg && !(s.camera?.time > CUT)))
     ) {
@@ -1199,7 +1259,7 @@ function stopMedia(keep = false, passing = false) {
   if (!keep) voice.pause()
   sound.pause()
   $('film').pause()
-  $('film').hidden = true
+  $('film').hidden = $('cutscene').hidden = true
 }
 function play(audio, path) {
   audio.src = '/' + path
@@ -1234,6 +1294,11 @@ function schedule() {
       if (s.result) $('stage').classList.remove('clean')
       advance()
     }, s.wait)
+    return
+  }
+  // The card in place of a cutscene stays until the reader goes on.
+  if (isCutscene(s)) {
+    if (auto) timer = setTimeout(() => next(true), 3000)
     return
   }
   // A line on a plain picture that continues a scene playing by itself does not wait for the reader either.
@@ -1476,7 +1541,7 @@ async function render(fade = null, onward = false, passing = false, first = null
     ...[...actors, ...(before ?? []), background, ...flashes.values(), ...(popup ? [popup] : [])].map((img) => img.decode()),
   ])
   // Music changes as soon as the fade begins.
-  if (fade && !videos[s.video]) music(state.timeline?.music ?? state.music)
+  if (fade && (isCutscene(s) || !footage(s))) music(state.timeline?.music ?? state.music)
   if (fade && !fade.cross && !(await veil(true, fade, fade.out, stamp))) return
   await loaded
   if (stamp !== frameId || !current || state.at !== view.at) return
@@ -1546,13 +1611,16 @@ async function render(fade = null, onward = false, passing = false, first = null
     $('location').textContent = display(view.place)
     locationTimer = setTimeout(() => ($('location').hidden = true), 2600)
   }
-  const film = videos[s.video]
-  if (film) {
-    music('')
+  const film = footage(s)
+  const roll = () => {
     $('film').hidden = false
-    play($('film'), 'video/' + film[0])
-    if (film[1]) play(sound, 'video/' + film[1])
-  } else music(state.timeline?.music ?? state.music)
+    play($('film'), film[0])
+    if (film[1]) play(sound, film[1])
+  }
+  // Films have music of their own. The story's goes on through cutscenes.
+  music(film && !isCutscene(s) ? '' : (state.timeline?.music ?? state.music))
+  // A cutscene begins once the fade before it is over.
+  if (film && !(fade && isCutscene(s))) roll()
   if (opened.effect && prefs.effects > 0) play(fx, 'effects/' + opened.effect)
   if (fade) {
     // Text and pauses begin only once the new picture is fully there.
@@ -1566,6 +1634,7 @@ async function render(fade = null, onward = false, passing = false, first = null
       if (state.shake && !first.shake) shake()
       if (state.effect && state.effect !== first.effect && prefs.effects > 0) play(fx, 'effects/' + state.effect)
     }
+    if (film && isCutscene(s)) roll()
     presentationReady()
   }
   const clip = spoken(s)
@@ -1671,6 +1740,12 @@ function next(due = false) {
   }
   // Animated scenes and films move on by themselves, and must not be skipped while they load either.
   if (state.timeline ? state.anim || state.cinema : !due && moment(state)) return
+  // The same goes for cutscenes. One that the browser has paused goes on with a click.
+  const film = $('film')
+  if (!due && !film.hidden && !film.ended && isCutscene(steps[state.at])) {
+    if (film.paused) film.play().catch(() => {})
+    return
+  }
   if ($('choices').hidden) advance(undefined, false, !due && silent(state))
 }
 // Where the animated scene around this point of the history begins.
@@ -1753,7 +1828,19 @@ function finish() {
     button('Back to library', exit),
   )
 }
-$('film').onended = () => next()
+$('film').onended = () => {
+  // Hidden controls would hold the story up here.
+  if (!$('modal').open) $('stage').classList.remove('clean')
+  next(true)
+}
+// No recording of this cutscene, or one that the browser cannot play.
+$('film').onerror = () => {
+  const s = current && steps[state.at]
+  if (!s || $('film').hidden || !isCutscene(s)) return
+  $('film').hidden = true
+  $('cutscene').hidden = false
+  schedule()
+}
 $('stage').onclick = (e) => {
   if (!e.target.closest('button')) next()
 }
@@ -1802,8 +1889,8 @@ $('modal').oncancel = (e) => {
     exit()
   }
 }
-settings()
-Promise.all([load('library'), load('video/index')]).then(([data, films]) => {
+Promise.all([load('library'), load('video/index'), loadPrefs()]).then(([data, films]) => {
+  settings()
   episodes = data.map((ep) => ({
     ...ep,
     category: ep.category === 'Relationships' ? 'MomoTalk' : ep.category,

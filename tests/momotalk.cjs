@@ -11,10 +11,10 @@ async function checkMomoTalk() {
     page.on('response', (response) => {
       if (response.status() >= 400) errors.push([response.status(), response.url()])
     })
-    await page.addInitScript(() => {
-      localStorage.setItem(
-        'archive.prefs',
-        JSON.stringify({
+    // In place of the user's own settings file.
+    await page.route('**/settings', (route) =>
+      route.fulfill({
+        json: {
           username: '',
           volume: 0,
           effects: 0,
@@ -22,9 +22,9 @@ async function checkMomoTalk() {
           language: 'off',
           speed: 0,
           reduce: true,
-        }),
-      )
-    })
+        },
+      }),
+    )
   }
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } })

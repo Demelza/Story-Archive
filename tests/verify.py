@@ -65,7 +65,8 @@ for group in scenes:
         for key,folder in [('bg','images'),('popup','images'),('music','music'),('sound','effects'),
                            ('korean',''),('japanese','')]:
             require(folder,s.get(key))
-        if s.get('video'):
+        # Recordings of in-game cutscenes are up to the user.
+        if s.get('video') and not s['video'].startswith('sccutscene_'):
             for f in videos[s['video']]:
                 require('video',f)
         for cue in s.get('cues',[]):

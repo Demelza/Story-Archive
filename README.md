@@ -32,6 +32,16 @@ To add battle interludes to an existing library from the same game version, run 
 
 Stories play their animated scenes with the game's openings, particle effects, flashes and screen filters. Ordinary scenes have the game's character motions, emotes, camera moves, fades and weather. Full installs include all of this. To add it to an existing library from the same game version, or to refresh it, run `./install.sh --live2d-only "/path/to/BlueArchive"` on Linux or `install.bat --live2d-only "C:\path\to\BlueArchive"` on Windows. The importer lists the few effects it leaves out, and the first import takes longer while it indexes the game files.
 
+## Settings
+
+Your settings are saved in `UserAssets/settings.json`, so they are the same in every browser on your computer. Delete the file to go back to the defaults. A setting that the viewer cannot make sense of is replaced by its default. With `--lan`, other devices keep settings of their own in their browser. Reading progress stays in the browser.
+
+## In-game cutscenes
+
+A few episodes contain cutscenes that the game draws in 3D. Story Archive cannot play those itself, and shows a black screen that says "In-Game Cutscene" instead. To watch them, put your own recordings in `UserAssets/Cutscenes`, named as listed in [the README there](UserAssets/Cutscenes/README.md).
+
+To add these cutscenes to an existing library from the same game version, run `./install.sh --scripts-only "/path/to/BlueArchive"` on Linux or `install.bat --scripts-only "C:\path\to\BlueArchive"` on Windows. Full installs include them automatically.
+
 ## Copyright
 
 This repo does not host or redistribute any of the game files. It allows anyone to provide a copy of their own game files and read the story of Blue Archive offline. All trademarks belong to their respective owners, and the author of this repo does not mean to infringe on copyright or intellectual property.

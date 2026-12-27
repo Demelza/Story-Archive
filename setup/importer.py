@@ -53,6 +53,16 @@ def rebuild_scripts(project, env, python, dotnet):
         raise
 
 
+def import_scripts(project, source, python, dotnet, table_key=None):
+    """Compile the story scripts of an existing library again, without importing other assets."""
+    env = dict(os.environ, BA_RESOURCE_ROOT=str(locate_resource(source)), PYTHONUNBUFFERED='1')
+    if table_key:
+        env['BA_TABLE_KEY'] = table_key
+    elif (project/'.table-format').is_file():
+        env.setdefault('BA_TABLE_KEY', (project/'.table-format').read_text().strip())
+    rebuild_scripts(project, env, python, dotnet)
+
+
 def import_live2d(project, source, python, node, dotnet, table_key=None):
     """Add the animated scenes to an existing library."""
     source = locate_resource(source)
