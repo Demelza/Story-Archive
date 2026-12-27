@@ -1,0 +1,41 @@
+diff --git a/viewer/Program.cs b/viewer/Program.cs
+index fd279ce..f654ee2 100644
+--- a/viewer/Program.cs
++++ b/viewer/Program.cs
+@@ -57,6 +57,36 @@ if (!File.Exists(Path.Combine(assets, "library.json")))
+     Environment.ExitCode = 1;
+     return;
+ }
++string ChapterKey(string chapter)
++{
++    var match = Regex.Match(chapter, @"^Chapter (\d+)");
++    return match.Success ? match.Groups[1].Value : chapter;
++}
++using (var library = JsonDocument.Parse(File.ReadAllText(Path.Combine(assets, "library.json"))))
++{
++    var volumes = library.RootElement.EnumerateArray()
++        .Where(item => item.GetProperty("category").GetString() == "Main Story")
++        .Select(item => new
++        {
++            Book = item.GetProperty("book").GetString() ?? "",
++            Key = item.TryGetProperty("bannerKey", out var key) ? key.GetString() ?? "" : "",
++            Chapter = item.GetProperty("chapter").GetString() ?? "",
++            ChapterKey = ChapterKey(item.GetProperty("chapter").GetString() ?? "")
++        })
++        .GroupBy(item => new { item.Book, item.Key })
++        .OrderBy(group => group.Key.Key, StringComparer.Ordinal)
++        .ThenBy(group => group.Key.Book, StringComparer.Ordinal);
++    var lines = new List<string> { "Banner key\tVolume\tChapter key\tChapter name\tArt table volume key" };
++    foreach (var volume in volumes)
++    {
++        var key = volume.Key.Key is "" ? "(missing; recompile scripts)" : volume.Key.Key;
++        foreach (var chapter in volume.Select(item => (item.ChapterKey, item.Chapter)).Distinct()
++            .OrderBy(item => int.TryParse(item.ChapterKey, out var number) ? number : int.MaxValue)
++            .ThenBy(item => item.ChapterKey, StringComparer.Ordinal))
++            lines.Add($"{key}\t{volume.Key.Book}\t{chapter.ChapterKey}\t{chapter.Chapter}\t{key}");
++    }
++    File.WriteAllLines(Path.Combine(assets, "volume-list.txt"), lines);
++}
+ var cast = new Portrait(Path.Combine(assets, "cast"));
+ var web = Path.Join(AppContext.BaseDirectory, "web");
+ int port = 48931;

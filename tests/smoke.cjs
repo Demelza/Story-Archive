@@ -31,6 +31,26 @@ async function smoke() {
     assert.equal(await page.locator('.ep:visible').count(), 0)
     await page.locator('#tabs').getByText('Main Story', { exact: true }).click()
     await page.locator('#books button').filter({ hasText: '1. Foreclosure Task Force' }).click()
+    const chapterBanner = await page.evaluate(() => {
+      const options = [...$('chapter').options]
+      const chapter2 = options.find((option) => /^Chapter 2(?:\s|$)/.test(option.value))
+      const chapter3 = options.find((option) => /^Chapter 3(?:\s|$)/.test(option.value))
+      const volume1 = episodes.find((ep) => ep.book === '1. Foreclosure Task Force')
+      if (!chapter2 || !chapter3 || volume1?.bannerKey !== 'act1-volume1') return null
+      chapterArt[volume1.bannerKey] = { 2: ['bg_view_sky2', 'aris'] }
+      $('chapter').value = chapter2.value
+      $('chapter').dispatchEvent(new Event('change'))
+      const override = $('banner').style.backgroundImage
+      const overrideCharacter = $('lead').dataset.model
+      $('chapter').value = chapter3.value
+      $('chapter').dispatchEvent(new Event('change'))
+      return [override, overrideCharacter, $('banner').style.backgroundImage, $('lead').dataset.model]
+    })
+    assert.ok(chapterBanner)
+    assert.match(chapterBanner[0], /bg_view_sky2\.jpg/)
+    assert.equal(chapterBanner[1], 'aris_spr')
+    assert.match(chapterBanner[2], /bg_abydoscouncilroom\.jpg/)
+    assert.equal(chapterBanner[3], 'shiroko_spr')
     await page.click('header .settings')
     const savedMenuMusicOff = page.waitForResponse(
       (response) => response.url() === base + 'settings' && response.request().method() === 'PUT',

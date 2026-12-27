@@ -1,0 +1,93 @@
+diff --git a/tests/smoke.cjs b/tests/smoke.cjs
+index b4d9560..26d426b 100644
+--- a/tests/smoke.cjs
++++ b/tests/smoke.cjs
+@@ -41,13 +41,16 @@ async function smoke() {
+       $('chapter').value = chapter2.value
+       $('chapter').dispatchEvent(new Event('change'))
+       const override = $('banner').style.backgroundImage
++      const overrideCharacter = $('lead').dataset.model
+       $('chapter').value = chapter3.value
+       $('chapter').dispatchEvent(new Event('change'))
+-      return [override, $('banner').style.backgroundImage]
++      return [override, overrideCharacter, $('banner').style.backgroundImage, $('lead').dataset.model]
+     })
+     assert.ok(chapterBanner)
+     assert.match(chapterBanner[0], /bg_view_sky2\.jpg/)
+-    assert.match(chapterBanner[1], /bg_abydoscouncilroom\.jpg/)
++    assert.equal(chapterBanner[1], 'aris_spr')
++    assert.match(chapterBanner[2], /bg_abydoscouncilroom\.jpg/)
++    assert.equal(chapterBanner[3], 'shiroko_spr')
+     await page.click('header .settings')
+     const savedMenuMusicOff = page.waitForResponse(
+       (response) => response.url() === base + 'settings' && response.request().method() === 'PUT',
+diff --git a/viewer/web/app.js b/viewer/web/app.js
+index 570e80a..6b68dc8 100644
+--- a/viewer/web/app.js
++++ b/viewer/web/app.js
+@@ -247,6 +247,30 @@ const art = {
+ // Optional per-chapter overrides. Key by act and volume, then chapter number;
+ // chapters without an entry keep using the volume art as filler.
+ const chapterArt = {}
++function updateBanner(first, chapterTitle) {
++  const legacyKey = first.book.split(' ')[0]
++  const inferredKey = /^\d+\.$/.test(legacyKey)
++    ? `act1-volume${Number.parseInt(legacyKey, 10)}`
++    : legacyKey === 'Final:'
++      ? 'act1-final'
++      : legacyKey.toLowerCase() === 'prologue'
++        ? 'prologue'
++        : legacyKey
++  const bannerKey = first.bannerKey || inferredKey
++  const chapter = chapterTitle.match(/^Chapter (\d+)/)?.[1] || chapterTitle
++  const [background, model] =
++    chapterArt[bannerKey]?.[chapter] || art[bannerKey] || art[legacyKey] || ['bg_view_schale', '']
++  const event = first.category === 'Events' && first.art
++  $('banner').style.backgroundImage =
++    'url("/' + (event ? 'covers/' + first.art : 'images/' + background + '.jpg') + '")'
++  const lead = $('lead')
++  const cast = first.icon
++    ? first.icon.replace(/^(student|npc)_portrait_/, '').replace('.webp', '')
++    : model
++  lead.hidden = !cast
++  lead.onerror = () => (lead.hidden = true)
++  if (cast) portrait(lead, cast + '_spr', '01', lead.getBoundingClientRect().height)
++}
+ async function renderLibrary(scroll = false) {
+   syncMenuMusic()
+   const q = $('query').value.toLowerCase().trim()
+@@ -340,32 +364,12 @@ async function renderLibrary(scroll = false) {
+   $('book').textContent = first.book
+   $('book').style.fontSize = first.book.length > 50 ? 'clamp(16px,1.8vw,28px)' : ''
+   $('kind').textContent = first.category
+-  const legacyKey = first.book.split(' ')[0]
+-  const inferredKey = /^\d+\.$/.test(legacyKey)
+-    ? `act1-volume${Number.parseInt(legacyKey, 10)}`
+-    : legacyKey === 'Final:'
+-      ? 'act1-final'
+-      : legacyKey.toLowerCase() === 'prologue'
+-        ? 'prologue'
+-        : legacyKey
+-  const bannerKey = first.bannerKey || inferredKey
+-  const chapter = selection.chapter.match(/^Chapter (\d+)/)?.[1] || selection.chapter
+-  const [background, model] =
+-    chapterArt[bannerKey]?.[chapter] || art[bannerKey] || art[legacyKey] || ['bg_view_schale', '']
+-  const event = first.category === 'Events' && first.art
+-  $('banner').style.backgroundImage =
+-    'url("/' + (event ? 'covers/' + first.art : 'images/' + background + '.jpg') + '")'
+-  const lead = $('lead')
+-  const cast = first.icon
+-    ? first.icon.replace(/^(student|npc)_portrait_/, '').replace('.webp', '')
+-    : model
+-  lead.hidden = !cast
+-  lead.onerror = () => (lead.hidden = true)
+-  if (cast) portrait(lead, cast + '_spr', '01', lead.getBoundingClientRect().height)
++  updateBanner(first, selection.chapter)
+   $('chapter').replaceChildren(...chapters.map((c) => new Option(c, c, false, c === selection.chapter)))
+   $('chapter').onchange = () => {
+     selection.chapter = $('chapter').value
+     if (!q) save('shelf', selection)
++    updateBanner(first, selection.chapter)
+     showEpisodes(group, q)
+   }
+   showEpisodes(group, q)

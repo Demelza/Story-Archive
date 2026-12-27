@@ -235,14 +235,84 @@ function select(ep) {
   return renderLibrary(true)
 }
 const art = {
-  '1.': ['bg_abydoscouncilroom', 'shiroko'],
-  '2.': ['bg_view_sky', 'aris'],
-  '3.': ['bg_view_sky2', 'hihumi'],
-  '4.': ['bg_view_schale', 'miyako'],
-  '5.': ['bg_view_sky2', 'ch0222'],
-  '6.': ['bg_view_sky', 'saori'],
-  'Final:': ['bg_view_schale_erode', 'shiroko'],
-  Prologue: ['bg_aronaroom', 'arona'],
+  'act1-volume1': ['bg_cs_pv_24', ''],
+  'act1-volume2': ['bg_gamedevroom', ''],
+  'act1-volume3': ['bg_cs_pv2_36', ''],
+  'act1-volume4': ['bg_srtcampsite', ''],
+  'act1-volume5': ['bg_hyakkayourangarden', ''],
+  'act1-volume6': ['bg_ruinschoolcorridor_sunset', ''],
+  'act1-final': ['bg_cs_pv4_017', ''],
+  'special-operation-act1-volume1': ['bg_specialoperationroom', ''],
+  prologue: ['bg_view_schale', ''],
+  'act2-volume1': ['bg_presidentoffice2', ''],
+  'act2-volume2': ['bg_gehennacentral', ''],
+  'act2-volume3': ['bg_bridgewingdeck', ''],
+  'special-operation-act2-volume1': ['bg_foxhqroom', ''],
+}
+// Optional per-chapter overrides. Key by act and volume, then chapter number;
+// chapters without an entry keep using the volume art as filler.
+const chapterArt = {
+	'act1-volume1': {
+		2: ['bg_schoolfrontgate', ''],
+		3: ['bg_abydoscouncilroom', ''],
+	},
+	'act1-volume2': {
+		2: ['bg_view_eridu', ''],
+	},
+	'act1-volume3': {
+		2: ['bg_cs_pv2_55', ''],
+		3: ['bg_cs_pv2_29', ''],
+		4: ['bg_cs_arius_02_2', ''],
+	},
+	'act1-volume4': {
+		2: ['bg_cs_pv4_5_01', ''],
+	},
+	'act1-volume5': {
+		2: ['bg_hyakkayourantatamiroom_sunset', ''],
+	},
+	'act1-volume6': {
+		2: ['bg_ariusporta', ''],
+		3: ['bg_cs_arius_20', ''],
+	},
+	'act1-final': {
+		2: ['bg_cs_pv4_043_2', ''],
+		3: ['bg_cs_pv4_115', ''],
+		4: ['bg_cs_pv4_158', ''],
+	},
+	'special-operation-act1-volume1': {
+		2: ['bg_frozenseaoperationroom', ''],
+		3: ['bg_decagrammatonaircraftcockpit', ''],
+	},
+	'act2-volume2': {
+		2: ['bg_cs_gehenna_05', ''],
+	},
+	'special-operation-act2-volume1': {
+		2: ['bg_warehousefront_night', ''],
+	},
+}
+function updateBanner(first, chapterTitle) {
+  const legacyKey = first.book.split(' ')[0]
+  const inferredKey = /^\d+\.$/.test(legacyKey)
+    ? `act1-volume${Number.parseInt(legacyKey, 10)}`
+    : legacyKey === 'Final:'
+      ? 'act1-final'
+      : legacyKey.toLowerCase() === 'prologue'
+        ? 'prologue'
+        : legacyKey
+  const bannerKey = first.bannerKey || inferredKey
+  const chapter = chapterTitle.match(/^Chapter (\d+)/)?.[1] || chapterTitle
+  const [background, model] =
+    chapterArt[bannerKey]?.[chapter] || art[bannerKey] || art[legacyKey] || ['bg_view_schale', '']
+  const event = first.category === 'Events' && first.art
+  $('banner').style.backgroundImage =
+    'url("/' + (event ? 'covers/' + first.art : 'images/' + background + '.jpg') + '")'
+  const lead = $('lead')
+  const cast = first.icon
+    ? first.icon.replace(/^(student|npc)_portrait_/, '').replace('.webp', '')
+    : model
+  lead.hidden = !cast
+  lead.onerror = () => (lead.hidden = true)
+  if (cast) portrait(lead, cast + '_spr', '01', lead.getBoundingClientRect().height)
 }
 async function renderLibrary(scroll = false) {
   syncMenuMusic()
@@ -337,21 +407,12 @@ async function renderLibrary(scroll = false) {
   $('book').textContent = first.book
   $('book').style.fontSize = first.book.length > 50 ? 'clamp(16px,1.8vw,28px)' : ''
   $('kind').textContent = first.category
-  const [background, model] = art[first.book.split(' ')[0]] || ['bg_view_schale', '']
-  const event = first.category === 'Events' && first.art
-  $('banner').style.backgroundImage =
-    'url("/' + (event ? 'covers/' + first.art : 'images/' + background + '.jpg') + '")'
-  const lead = $('lead')
-  const cast = first.icon
-    ? first.icon.replace(/^(student|npc)_portrait_/, '').replace('.webp', '')
-    : model
-  lead.hidden = !cast
-  lead.onerror = () => (lead.hidden = true)
-  if (cast) portrait(lead, cast + '_spr', '01', lead.getBoundingClientRect().height)
+  updateBanner(first, selection.chapter)
   $('chapter').replaceChildren(...chapters.map((c) => new Option(c, c, false, c === selection.chapter)))
   $('chapter').onchange = () => {
     selection.chapter = $('chapter').value
     if (!q) save('shelf', selection)
+    updateBanner(first, selection.chapter)
     showEpisodes(group, q)
   }
   showEpisodes(group, q)
