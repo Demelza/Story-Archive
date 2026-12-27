@@ -59,10 +59,14 @@ sealed class Portrait(string folder, bool still = false)
             var key = model + "/" + expression + "/" + height;
             if (cache.TryGetValue(key, out var result)) return result;
             var pixels = new byte[width * height * 4];
-            if (still)
+            if (still && model.EndsWith("_home"))
             {
-                var bg = Path.Join(folder, model.Replace("_home", "_bg") + ".json");
-                if (model.EndsWith("_home") && File.Exists(bg)) Draw(JsonSerializer.Deserialize<Model>(File.ReadAllText(bg), options)!);
+                var name = model[..^5];
+                foreach (var layer in new[] { name + "_bg", name + "bg_home", model + "_background" })
+                {
+                    var bg = Path.Join(folder, layer + ".json");
+                    if (File.Exists(bg)) Draw(JsonSerializer.Deserialize<Model>(File.ReadAllText(bg), options)!);
+                }
             }
             Draw(rig);
             void Draw(Model data)

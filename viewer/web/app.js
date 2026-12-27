@@ -191,6 +191,7 @@ async function renderLibrary(scroll = false) {
     ),
   )
   const gallery = cat === 'MemoLobbies'
+  if (!gallery && !$('memo').hidden) lobby.close()
   $('shelves').hidden = gallery
   $('memo').hidden = !gallery
   $('query').placeholder = gallery ? 'Find student' : 'Search all stories'

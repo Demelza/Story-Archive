@@ -54,6 +54,19 @@ def read_zones(path):
     return names, zones
 
 
+def lobby_music(steps, start, music):
+    # A fade to silence can precede the actual track by several wait cues.
+    # Don't borrow music from the next background or another story branch.
+    if not music or music == 'mute.ogg':
+        for cue in steps[start+1:]:
+            if cue.get('reset') or cue.get('branch') or cue.get('bg') or cue.get('text'):
+                break
+            track = cue.get('music')
+            if track and track != 'mute.ogg':
+                return track
+    return music
+
+
 def gallery(zones):
     assets = Path('Assets')
     dest = assets/'lobbies'
@@ -63,7 +76,8 @@ def gallery(zones):
             continue
         for group in episode['groups']:
             music = ''
-            for step in json.loads((assets/f'scenes/{group}.json').read_text(encoding='utf-8')):
+            steps = json.loads((assets/f'scenes/{group}.json').read_text(encoding='utf-8'))
+            for i, step in enumerate(steps):
                 music = step.get('music', music)
                 if step.get('lobbyAnimation') != 'Idle_01':
                     continue
@@ -74,7 +88,7 @@ def gallery(zones):
                 if not boxes:
                     print('Missing touch regions for', model, flush=True)
                 entries[model] = dict(model=model, name=episode['book'], title=episode['title'],
-                                      music=music, zones=boxes)
+                                      music=lobby_music(steps, i, music), zones=boxes)
                 with Image.open(assets/'images'/step['bg']) as preview:
                     preview.thumbnail((480, 270))
                     preview.save(dest/(model+'_preview.webp'), quality=85, method=2)

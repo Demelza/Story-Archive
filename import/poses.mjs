@@ -8,7 +8,8 @@ function convert(name) {
   const atlas = new S.TextureAtlas(fs.readFileSync(dir + name + '.atlas', 'utf8'))
   const loader = new S.SkeletonBinary(new S.AtlasAttachmentLoader(atlas))
   const data = loader.readSkeletonData(new Uint8Array(fs.readFileSync(dir + name + '.skel')))
-  if (memory && /_(home|scene|bg)$/.test(name)) {
+  const opening = !/^sc[0-9_]+$/.test(name) && /_(scene(?:_\d+)?|\d\d)$/.test(name)
+  if (memory && (opening || /_(home|bg)$/.test(name))) {
     // Include textures used only during the intro or a spoken line.
     const pages = atlas.pages.map((p) => p.name.replace(/\.png$/i, '').toLowerCase())
     const animations = data.animations.map((a) => a.name)
@@ -24,16 +25,20 @@ function convert(name) {
       if (clips.size) speech[animation.name] = [...clips].map(([key, time]) => ({ key, time }))
     }
     fs.writeFileSync(dir + name + '.rig', JSON.stringify({ pages, animations, speech }))
-    if (name.endsWith('_scene')) return
+    if (opening) return
   }
   const layers = [],
     poses = {},
     seen = new Map()
   const sk = new S.Skeleton(data)
+  const idle = data.findAnimation('Idle_01') ?? (memory ? data.findAnimation('Idle') : null)
+  // Keep the entire layered aquarium inside the frame without exposing atlas edges.
+  const scale = memory && (name.endsWith('_home_background') ||
+    fs.existsSync(dir + name + '_background.skel')) ? 1 : 0.94
   const faces = memory ? [] : data.animations.filter((a) => /^(S\d+_)?\d+/i.test(a.name))
   for (const face of [null, ...faces]) {
     sk.setToSetupPose()
-    for (const a of [data.findAnimation('Idle_01'), face]) {
+    for (const a of [idle, face]) {
       a?.apply(
         sk,
         -1,
@@ -57,8 +62,8 @@ function convert(name) {
       const page = a.region.page
       if (memory)
         for (let i = 0; i < xy.length; i += 2) {
-          xy[i] *= 0.94
-          xy[i + 1] = (xy[i + 1] - 960) * 0.94 + 864
+          xy[i] *= scale
+          xy[i + 1] = (xy[i + 1] - 960) * scale + 864
         }
       const layer = {
         page: page.name.replace(/\.png$/i, '').toLowerCase(),
@@ -84,7 +89,7 @@ function convert(name) {
 }
 let ok = 0
 for (const f of fs.readdirSync(dir).filter((p) => p.endsWith('.skel'))) {
-  if (memory && !/^(?:sc[0-9_]+|.*_(home|bg|scene))\.skel$/.test(f)) continue
+  if (memory && !/^(?:sc[0-9_]+|.*_(home|home_background|bg|scene(?:_\d+)?|\d\d))\.skel$/.test(f)) continue
   if (!memory && f.endsWith('_home.skel')) continue
   try {
     convert(f.slice(0, -5))

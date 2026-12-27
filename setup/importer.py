@@ -81,6 +81,56 @@ def import_memo_effects(project, source, python):
             raise
 
 
+def refresh_lobby_layers(project, source, python, node, dotnet):
+    """Upgrade layered stills and missing opening rigs without rebuilding the story library."""
+    assets = project/'Assets'
+    lobbies = assets/'lobbies'
+    effects = assets/'memo-fx'
+    stills, openings = set(), set()
+    if (lobbies/'hoshino_home.json').is_file():
+        stills.add('hoshino_home')  # Also works on libraries without an effects index.
+    if (effects/'index.json').is_file():
+        for model, filename in json.loads((effects/'index.json').read_text()).items():
+            if not re.fullmatch('[a-z0-9_-]+_home', model) or filename != f'fx_{model}.json':
+                raise ValueError(f'Invalid effects file {filename}')
+            scene = json.loads((effects/filename).read_text())
+            if scene.get('backgrounds') or model[:-5]+'bg_home' in scene['rigs']:
+                stills.add(model)
+            if any(re.search(r'_\d+$', name) for name in scene['rigs']):
+                openings.add(model)
+    if not stills and not openings:
+        return
+    with tempfile.TemporaryDirectory(dir=project, prefix='.import-') as stage:
+        dest = Path(stage)/'Assets'
+        (dest/'images').mkdir(parents=True)
+        (dest/'lobbies').mkdir()
+        shutil.copyfile(lobbies/'voices.json', dest/'lobbies/voices.json')
+        env = dict(os.environ, BA_RESOURCE_ROOT=str(source))
+        for cmd in ([python, project/'import/memories.py', *sorted(stills | openings)],
+                    [node, project/'import/poses.mjs', '--memories'],
+                    [python, project/'import/lobbies.py'],
+                    [dotnet, project/'app/StoryViewer.dll', '--memories']):
+            subprocess.run(cmd, cwd=stage, env=env, check=True)
+        files = [Path('images')/(model+'.webp') for model in stills]
+        for model in openings:
+            path = Path('lobbies')/(model+'.json')
+            old = json.loads((assets/path).read_text())
+            updated = json.loads((dest/path).read_text())
+            for name, info in updated['rigs'].items():
+                if not re.search(r'_\d+$', name):
+                    continue
+                old['rigs'][name] = info
+                files.extend(Path('lobbies')/(name+ext) for ext in ('.skel', '.atlas'))
+                files.extend(Path('lobbies')/(page+'.webp') for page in info['pages'])
+            old['voices'].update(updated['voices'])
+            (dest/path).write_text(json.dumps(old))
+            files.append(path)
+        if not all((dest/path).is_file() and (dest/path).stat().st_size for path in files):
+            raise ValueError('Missing lobby layers in this game version.')
+        for path in dict.fromkeys(files):
+            (dest/path).replace(assets/path)
+
+
 def import_assets(project, source, python, node, dotnet, table_key=None):
     source = locate_resource(source)
     if shutil.disk_usage(project).free < 20*1024**3:

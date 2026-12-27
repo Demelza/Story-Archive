@@ -165,7 +165,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if platform.system() not in ('Windows', 'Linux') or platform.machine().lower() not in ('x86_64', 'amd64'):
         raise RuntimeError('This installer currently supports Windows x64 and Linux x64.')
-    from importer import locate_resource, import_assets, import_memo_effects
+    from importer import locate_resource, import_assets, import_memo_effects, refresh_lobby_layers
     source = None
     if args.fonts_only and not (ROOT/'Assets/library.json').is_file():
         raise ValueError('--fonts-only requires an existing imported story library. Run the normal installer first.')
@@ -225,11 +225,13 @@ def main(argv=None):
                 env['BA_TABLE_KEY'] = args.table_key
             run([python, ROOT/'import/battles.py', '--tables'], cwd=ROOT, env=env)
             run([dotnet, ROOT/'app/StoryViewer.dll', '--battles'], cwd=ROOT)
-        elif args.memo_fx_only:
-            import_memo_effects(ROOT, source, python)
-        elif args.fonts_only or args.interactions_only:
-            script = 'fonts.py' if args.fonts_only else 'interactions.py'
-            run([python, ROOT/'import'/script], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
+        elif args.memo_fx_only or args.interactions_only:
+            if args.memo_fx_only:
+                import_memo_effects(ROOT, source, python)
+            refresh_lobby_layers(ROOT, source, python, node, dotnet)
+            run([python, ROOT/'import/interactions.py'], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
+        elif args.fonts_only:
+            run([python, ROOT/'import/fonts.py'], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
         else:
             import_assets(ROOT, source, python, node, dotnet, args.table_key)
     print('Setup complete. Start with '+('run.bat' if WINDOWS else './run.sh'), flush=True)

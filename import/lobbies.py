@@ -44,7 +44,9 @@ def export():
     for home in sorted(source.glob('*_home.rig')):
         name = home.stem.removesuffix('_home')
         rigs = {}
-        for model in (name+'_bg', name+'bg_home', home.stem, name+'_scene'):
+        openings = sorted(p.stem for pattern in ('_scene_[0-9]*.rig', '_[0-9][0-9].rig')
+                          for p in source.glob(name+pattern))
+        for model in (name+'_bg', name+'bg_home', home.stem, name+'_scene', *openings):
             metadata = source/(model+'.rig')
             if not metadata.exists():
                 continue

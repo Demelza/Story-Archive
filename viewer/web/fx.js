@@ -863,16 +863,42 @@ function upload(gl, image, clamp, clampY, srgb, blocky) {
 const shaders = { add, plain, cover, masked, distort, step, water, blocks }
 const screenShaders = { screen, box, cap, finish }
 
+// Spine supplies the atlas filters and wrapping. Upload each page directly in
+// the colour space used by the effects, avoiding a second full-size upload.
+export class LobbyTexture extends spine.GLTexture {
+  update() {
+    const { gl } = this.context
+    this.texture ??= gl.createTexture()
+    this.bind()
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, this.getImage())
+  }
+}
+
+// Keep compiled programs on the canvas. Only scene-specific textures, buffers
+// and particle state need to be recreated when switching students.
+export function createRenderer(canvas, gl) {
+  const renderer = fading(new spine.SceneRenderer(canvas, gl))
+  renderer.camera.position.set(VIEW[2], VIEW[3], 0)
+  renderer.camera.setViewport(VIEW[0], VIEW[1])
+  renderer.programs = {}
+  for (const [name, source] of Object.entries(screenShaders))
+    renderer.programs[name] = program(gl, screenVertex, source)
+  return renderer
+}
+
 // Decode everything before allocating GL resources. An exit, failed fetch or
 // late decode must never upload a texture into the next lobby.
-export async function loadEffects(base, model, url, signal) {
-  const response = await fetch(url, { signal })
-  if (!response.ok) throw Error('Missing MemoLobby effects')
-  const data = await response.json()
+export async function loadEffects(renderer, model, data, signal, gallery) {
+  // An older library can still draw the imported Spine layers through the same pipeline.
+  data ??= { rigs: { [model]: { position: [0, 0], queues: {}, start: 0 } },
+    systems: [], overlays: [], volumes: [] }
   const home = data.rigs[model]
   if (!home) throw Error('Mismatched MemoLobby effects')
   const files = new Map(), needed = new Set()
   for (const system of data.systems) {
+    // Keep indices intact for linked emitters, but skip opening-only downloads.
+    if (gallery && system.windows?.every(([, end]) => end <= 30)) continue
     for (const material of [system.material, system.trail?.material]) {
       if (!material) continue
       needed.add(material.additive || material.shader === 'blend' ? 'plain' : material.shader)
@@ -895,21 +921,14 @@ export async function loadEffects(base, model, url, signal) {
       link.source.fertile = true
     }
   const origin = home.position
-  const { gl } = base.context
-  const programs = {}, textures = new Map()
-  // A separate batcher isolates chroma-key glow and screen blending from story playback.
-  const renderer = new spine.SceneRenderer(base.canvas, base.context)
+  const { gl } = renderer.context
+  const { programs } = renderer
+  const textures = new Map()
   function release() {
-    renderer.dispose()
-    for (const { handle } of Object.values(programs)) gl.deleteProgram(handle)
     for (const texture of textures.values()) gl.deleteTexture(texture)
   }
   try {
-    fading(renderer)
-    renderer.camera.position.set(VIEW[2], VIEW[3], 0)
-    renderer.camera.setViewport(VIEW[0], VIEW[1])
-    for (const name of needed) programs[name] = program(gl, vertex, shaders[name])
-    for (const [name, source] of Object.entries(screenShaders)) programs[name] = program(gl, screenVertex, source)
+    for (const name of needed) programs[name] ??= program(gl, vertex, shaders[name])
     for (const { image, file, clamp, clampY = clamp, srgb, blocky } of images)
       textures.set(file, upload(gl, image, clamp, clampY, srgb !== false, blocky))
     if (gl.getError() !== gl.NO_ERROR) throw Error('Could not upload MemoLobby effects')
@@ -1254,17 +1273,6 @@ export async function loadEffects(base, model, url, signal) {
   gl.bindTexture(gl.TEXTURE_2D, blank)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]))
 
-  // The art is stored in screen colours. Reading it as sRGB lets the game's mixing in linear light work.
-  function linearise(rig) {
-    if (rig.linear) return
-    rig.linear = true
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
-    for (const { texture } of rig.pages) {
-      texture.bind()
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, texture.getImage())
-      if (texture.useMipMaps) gl.generateMipmap(gl.TEXTURE_2D)
-    }
-  }
   // Spine/Skeleton turns each layer's colour linear too (Spine/Skeleton MX Standard does not). How strongly
   // a layer shows or glows is not a colour and stays as it is; recordings of three stories agree.
   function tinted(skeleton, draw) {
@@ -1310,7 +1318,6 @@ export async function loadEffects(base, model, url, signal) {
             aim(picture)
           }
           renderer.begin()
-          linearise(rig)
           for (const page of rig.pages) page.texture.green = info.keyed?.[page.name.toLowerCase()]
           const paint = () => renderer.drawSkeleton(rig.skeleton, rig.pma)
           if (info.plain) paint()
@@ -1333,14 +1340,14 @@ export async function loadEffects(base, model, url, signal) {
 
   return {
     view: VIEW,
-    backgrounds: data.backgrounds ?? {},
+    start: (name) => data.rigs[name]?.start ?? 0,
     switches: new Set(data.systems.filter((s) => s.toggle).map((s) => s.toggle[0])),
     // Position each rig for time t and say which are on screen.
     place(rigs, t) {
       for (const [name, rig] of Object.entries(rigs)) {
         const info = data.rigs[name]
         if (!info) {
-          rig.visible = !rig.scene
+          rig.visible = !rig.scene || rig.tracks?.some((track) => t <= track.duration)
           continue
         }
         const [x, y] = where(info, t)

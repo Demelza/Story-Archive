@@ -11,7 +11,7 @@ async function check() {
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('console', (m) => {
-      if (/MemoLobby effects unavailable|GL_INVALID|GL_OUT_OF_MEMORY/.test(m.text())) errors.push(m.text())
+      if (/MemoLobby .*unavailable|MemoLobby drawing failed|GL_INVALID|GL_OUT_OF_MEMORY/.test(m.text())) errors.push(m.text())
     })
     await page.addInitScript(() => {
       const gl = WebGL2RenderingContext.prototype
@@ -39,6 +39,7 @@ async function check() {
     async function open(model) {
       await page.locator('[data-model="' + model + '"]').evaluate((card) => card.click())
       await page.waitForSelector('#stage.memo[aria-busy="false"] #lobby:visible')
+      assert.equal(await page.evaluate(() => $('background').style.backgroundImage), 'none')
     }
     const counts = () => page.evaluate(() => ({
       ...stats, error: document.getElementById('lobby').getContext('webgl2').getError(),
@@ -49,6 +50,21 @@ async function check() {
       assert.equal((await counts()).frames, 0)
     }
     await gallery()
+    // Keep an uncached request pending. No static frame should replace the
+    // gallery, and cancelling must prevent late loading from opening it again.
+    let unblock
+    const pending = new Promise((resolve) => { unblock = resolve })
+    await page.route('**/lobbies/akari_home.json', async (route) => {
+      await pending
+      await route.continue()
+    }, { times: 1 })
+    const card = page.locator('[data-model="akari_home"]')
+    await card.evaluate((button) => button.click())
+    await page.waitForSelector('[data-model="akari_home"][aria-busy="true"]')
+    assert.equal(await page.isVisible('#reader'), false)
+    await page.keyboard.press('Escape')
+    unblock()
+    await page.waitForFunction(() => !$('library').inert && !window.history.state?.memo)
     await open('wakamo_home')
     await page.waitForFunction(() => stats.particles && stats.filters && stats.frames)
     const first = await counts()
@@ -59,14 +75,16 @@ async function check() {
     await exit()
 
     const aquarium = page.waitForResponse('**/memo-fx/hoshino_home_background.skel')
-    await open('hoshino_home')
+    await page.locator('[data-model="hoshino_home"]').hover()
     assert.ok((await aquarium).ok())
+    assert.equal(await page.isVisible('#reader'), false)
+    await open('hoshino_home')
+    await page.waitForFunction(() => bgm.src.endsWith('/music/theme_12.ogg') && !bgm.paused)
     assert.equal((await counts()).error, 0)
     await exit()
     assert.deepEqual(errors, [])
 
-    // On the same canvas, a relationship scene must use its normal camera and
-    // timing, without leftover framebuffers or particle passes.
+    // On the same canvas, the story plays its opening through the effects pipeline.
     const before = await counts()
     await page.evaluate(async () => {
       prefs.speed = 0
@@ -75,13 +93,20 @@ async function check() {
       await render()
     })
     await page.waitForSelector('#lobby:visible')
-    assert.deepEqual(await counts(), before)
+    const story = await counts()
+    assert.ok(story.frames > 0 && story.filters > before.filters)
+    assert.equal(story.error, 0)
+    await page.keyboard.press('Space')
+    await page.waitForFunction(() => state.lobby.caption === 0 && voice.src.includes('/jp/'))
+    assert.ok((await counts()).filters > story.filters)
 
     // Libraries from before the effects import still support interactive replay.
     await page.route('**/memo-fx/index.json', (route) => route.fulfill({ json: {} }))
     await gallery()
     await open('aru_home')
-    assert.deepEqual(await counts(), { frames: 0, filters: 0, particles: 0, error: 0 })
+    const legacy = await counts()
+    assert.ok(legacy.frames > 0 && legacy.filters > 0)
+    assert.equal(legacy.error, 0)
     await exit()
     assert.deepEqual(errors, [])
     console.log('MemoLobby particles, post-processing, resize, background, cleanup and old imports passed')

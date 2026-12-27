@@ -1,9 +1,11 @@
 'use strict'
 
-let memoIndex, memoButton
+let memoIndex, memoButton, memoHover, memoRequest = 0
 
 async function renderMemos(query, ticket) {
   const grid = $('memoGrid')
+  clearTimeout(memoHover)
+  lobby.warm()?.catch((error) => console.warn('MemoLobby renderer unavailable', error))
   if (!memoIndex) {
     $('memoCount').textContent = 'MemoLobbies'
     grid.replaceChildren(element('p', 'Loading Memorial Lobbies…'))
@@ -22,6 +24,17 @@ async function renderMemos(query, ticket) {
   }
   for (const info of results) {
     const card = button('', () => openMemo(info, card), 'memo-card')
+    // Keep at most one candidate ready. Ignore cards crossed while scrolling.
+    const warm = () => {
+      if (!prefs.reduce && !memoButton && card.isConnected && !$('memo').hidden && !$('library').hidden)
+        lobby.preload(info.model)
+    }
+    card.onpointerenter = (event) => {
+      if (event.pointerType === 'mouse') memoHover = setTimeout(warm, 75)
+    }
+    card.onpointerleave = () => clearTimeout(memoHover)
+    card.onpointerdown = () => { if (!prefs.reduce) lobby.prepare(info.model, true) }
+    card.onfocus = () => { if (card.matches(':focus-visible')) warm() }
     const preview = element('img')
     preview.loading = 'lazy'
     preview.alt = ''
@@ -40,20 +53,31 @@ async function renderMemos(query, ticket) {
 }
 
 async function openMemo(info, card) {
+  if (memoButton) return
+  clearTimeout(memoHover)
+  const ticket = ++memoRequest
   memoButton = card
   window.history.pushState({ memo: info.model }, '')
-  $('stage').classList.add('memo')
+  $('library').inert = true
+  card.setAttribute('aria-busy', 'true')
   $('stage').setAttribute('aria-busy', 'true')
-  $('background').style.backgroundImage = 'url("/images/' + info.model + '.webp")'
+  music(info.music)
+  await lobby.prepare(info.model, true)
+  if (ticket !== memoRequest) return
+  // Commit the reader and its first animated frame together. The still is
+  // only needed with reduced motion or when WebGL is unavailable.
+  $('stage').classList.add('memo')
+  $('background').style.backgroundImage = 'none'
   $('library').hidden = true
   $('reader').hidden = false
-  music(info.music)
-  await lobby.replay(info)
-  if (memoButton === card) $('stage').setAttribute('aria-busy', 'false')
+  lobby.replay(info)
+  if (!lobby.active) $('background').style.backgroundImage = 'url("/images/' + info.model + '.webp")'
+  $('stage').setAttribute('aria-busy', 'false')
 }
 
 function closeMemo() {
   if (!memoButton) return
+  memoRequest++
   lobby.close()
   voice.pause()
   music('')
@@ -61,6 +85,8 @@ function closeMemo() {
   $('stage').classList.remove('memo')
   $('stage').setAttribute('aria-busy', 'false')
   $('library').hidden = false
+  $('library').inert = false
+  memoButton.removeAttribute('aria-busy')
   memoButton.focus({ preventScroll: true })
   memoButton = null
 }
