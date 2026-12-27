@@ -452,6 +452,7 @@ async function openChat(ep, stories, mode = 'messages', matches = null) {
 const initial = () => ({
   at: -1,
   cast: {},
+  leaving: {},
   branch: 0,
   bg: 'bg_black.jpg',
   lobby: null,
@@ -460,32 +461,70 @@ const initial = () => ({
   place: '',
 })
 function cue(c, scene = state) {
-  let slot = c.slot || 0
+  const slot = c.slot || 0
   if (c.action === 'hide' && !slot) {
     scene.cast = {}
+    scene.leaving = {}
     return
   }
-  if (c.face) {
+  if (c.face || c.model || c.action === 'hide') delete scene.leaving[slot]
+  if (c.face || c.model) {
     if (c.model) {
       const previous = scene.cast[slot]
+      const same = previous?.model === c.model
       scene.cast[slot] = {
+        ...(same ? previous : { action: '', position: slot }),
         model: c.model,
-        face: c.face,
-        action: '',
-        position: previous?.model === c.model ? previous.position : slot,
+        face: c.face || (same && previous.face) || '01',
+        black: false,
+        white: false,
       }
     } else delete scene.cast[slot]
   }
   const actor = scene.cast[slot]
   if (!actor) return
-  if (['d', 'dl', 'dr', 'hide', 'falldownl', 'falldownr'].includes(c.action)) delete scene.cast[slot]
+  if (c.action === 'hide') delete scene.cast[slot]
+  else if (['d', 'dl', 'dr', 'falldownl', 'falldownr', 'falldownlauto'].includes(c.action)) {
+    const exit = c.action === 'falldownlauto' ? 'falldownl' : c.action
+    scene.leaving[slot] = { ...actor, exit }
+    delete scene.cast[slot]
+  } else if (['a', 'al', 'ar'].includes(c.action)) actor.enter = c.action
+  else if (c.action === 'em') actor.emote = c.emote
   else if (/^m[1-5]$/.test(c.action)) {
     // Script slots identify actors throughout a scene. Movement only changes
     // their screen position. Later expressions still address the original slot.
+    actor.moved = actor.position !== Number(c.action[1])
     actor.position = Number(c.action[1])
   } else if (c.action === 'closeup') actor.close = true
   else if (c.action === 'black') actor.black = true
+  else if (c.action === 'white') actor.white = true
   else if (['greeting', 'jump', 'hophop', 'shake', 'stiff'].includes(c.action)) actor.action = c.action
+}
+// Keep the focus through movement-only pauses. A script can also explicitly
+// highlight other students alongside the speaker.
+function focusCast(step) {
+  const cues = step.cues || []
+  const focus = step.speaker || cues.findLast((c) => c.model)?.slot
+  const highlighted = cues.filter((c) => c.action === 'h').map((c) => c.slot)
+  for (const [slot, actor] of Object.entries(state.cast)) {
+    if (highlighted.includes(Number(slot))) actor.dim = false
+    else if (focus) actor.dim = Number(slot) !== focus
+  }
+}
+// A script can put a pause between a motion and the next line, sometimes
+// clearing the stage during that gap. Give the motion its own auto-advancing
+// frame without adding a row to the script or shifting saved line numbers.
+function motionWait(scene, step) {
+  return step.wait > 0 && !step.text && !step.video && !scene.lobby && !step.battle &&
+    (Object.keys(scene.leaving).length > 0 || Object.values(scene.cast).some(
+      (actor) => actor.action || actor.enter || actor.moved || actor.emote))
+}
+function resetActions(scene) {
+  scene.leaving = {}
+  for (const actor of Object.values(scene.cast)) {
+    actor.action = actor.enter = actor.emote = ''
+    actor.close = actor.moved = false
+  }
 }
 function advance(choice, quiet = false) {
   if (presenting && !quiet) return
@@ -494,10 +533,7 @@ function advance(choice, quiet = false) {
     state.branch = choice.id
     history.at(-1).answer = choice
   }
-  for (const a of Object.values(state.cast)) {
-    a.action = ''
-    a.close = false
-  }
+  resetActions(state)
   state.popup = ''
   let changed = false
   state.effect = ''
@@ -505,6 +541,7 @@ function advance(choice, quiet = false) {
     const s = steps[state.at]
     if (s.reset) {
       state.cast = {}
+      state.leaving = {}
       state.lobby = null
       state.branch = 0
       state.place = ''
@@ -513,11 +550,13 @@ function advance(choice, quiet = false) {
     if (s.branch && s.branch !== state.branch) continue
     if (s.battle) {
       state.cast = {}
+      state.leaving = {}
       state.lobby = null
       state.place = ''
     }
     if (s.bg) {
       changed = state.bg !== s.bg
+      if (changed) state.leaving = {}
       state.bg = s.bg
       state.place = ''
       state.lobby =
@@ -529,6 +568,7 @@ function advance(choice, quiet = false) {
     if (s.sound) state.effect = s.sound
     if (s.popup) state.popup = s.popup
     for (const c of s.cues || []) cue(c)
+    if (s.cues || s.speaker) focusCast(s)
     if (s.type === 'place') {
       state.place = s.text
       continue
@@ -536,6 +576,7 @@ function advance(choice, quiet = false) {
     if (
       s.text ||
       videos[s.video] ||
+      motionWait(state, s) ||
       (s.wait >= 750 && changed && state.bg !== 'bg_black.jpg' && !Object.keys(state.cast).length)
     ) {
       if (state.lobby && s.type === 'caption') state.lobby.caption++
@@ -584,6 +625,8 @@ function storySteps(groups, battle) {
 }
 
 async function openStory(ep, resume = false) {
+  castView.clear()
+  castView.preload()
   lobby.close()
   const origin =
     isRelationship(ep) && thread?.book === ep.book ? { id: thread.id, view: chatView } : null
@@ -684,37 +727,6 @@ function schedule() {
     )
   }
 }
-function commitCast(actors) {
-  const cast = $('cast')
-  const keep = new Set()
-  for (const fresh of actors) {
-    const previous = [...cast.children].find(
-      (img) => img.dataset.slot === fresh.dataset.slot && img.dataset.model === fresh.dataset.model,
-    )
-    const img = previous?.src === fresh.src ? previous : fresh
-    const target = fresh.style.left
-    if (img === previous) {
-      if (
-        ['greeting', 'jump', 'hophop', 'shake', 'stiff'].some((name) => fresh.classList.contains(name))
-      ) {
-        // Restart a repeated action even if the previous instance has finished.
-        img.style.animation = 'none'
-        img.getBoundingClientRect()
-      }
-      img.className = fresh.className
-      img.style.cssText = fresh.style.cssText
-    } else if (previous) {
-      // A new expression can arrive on the same beat as a move. Decode first,
-      // then start its transition from the actor's current on-screen position.
-      fresh.style.left = getComputedStyle(previous).left
-      cast.replaceChild(fresh, previous)
-      fresh.getBoundingClientRect()
-      fresh.style.left = target
-    } else cast.append(img)
-    keep.add(img)
-  }
-  for (const img of [...cast.children]) if (!keep.has(img)) img.remove()
-}
 let preloadController
 const preloaded = new Map()
 let preloadedPixels = 0
@@ -725,7 +737,7 @@ function upcomingAssets() {
   if (options(steps[state.at]?.text).length || steps[state.at]?.video) return []
   const preview = structuredClone(state)
   preview.popup = ''
-  for (const actor of Object.values(preview.cast)) actor.close = false
+  resetActions(preview)
   const assets = new Set()
   let count = 0,
     changed = false
@@ -734,6 +746,7 @@ function upcomingAssets() {
     const step = steps[i]
     if (step.reset) {
       preview.cast = {}
+      preview.leaving = {}
       preview.branch = 0
       continue
     }
@@ -746,6 +759,7 @@ function upcomingAssets() {
     }
     if (step.bg) {
       changed = preview.bg !== step.bg
+      if (changed) preview.leaving = {}
       preview.bg = step.bg
       if (step.lobbyAnimation && isRelationship(current) && !state.lobby && !prefs.reduce)
         lobby.prepare(step.bg.slice(0, -5))
@@ -753,8 +767,10 @@ function upcomingAssets() {
     if (step.popup) preview.popup = step.popup
     for (const command of step.cues || []) cue(command, preview)
     if (step.type === 'place') continue
+    const motion = motionWait(preview, step)
     if (
       !step.text &&
+      !motion &&
       !(
         step.wait >= 750 &&
         changed &&
@@ -765,12 +781,12 @@ function upcomingAssets() {
       continue
     assets.add('/images/' + preview.bg)
     if (preview.popup) assets.add('/images/' + preview.popup)
-    for (const actor of Object.values(preview.cast)) {
+    for (const actor of [...Object.values(preview.cast), ...Object.values(preview.leaving)]) {
       const face = /^[a-zA-Z0-9_-]+$/.test(actor.face) ? actor.face : '01'
       assets.add(portraitSource(actor.model, face, height * (actor.close ? 1.13 : 1)))
-      actor.close = false
     }
-    count++
+    resetActions(preview)
+    if (!motion) count++
     preview.popup = ''
     changed = false
     // Future commands depend on the response. Continue warming after it is chosen.
@@ -821,7 +837,8 @@ async function render() {
   presenting = true
   $('stage').setAttribute('aria-busy', 'true')
   const actors = []
-  for (let [slot, a] of Object.entries(state.cast)) {
+  const visible = prefs.reduce ? state.cast : { ...state.leaving, ...state.cast }
+  for (const [slot, a] of Object.entries(visible)) {
     const face = /^[a-zA-Z0-9_-]+$/.test(a.face) ? a.face : '01'
     const img = element('img', '', a.action)
     img.alt = ''
@@ -829,10 +846,11 @@ async function render() {
     portrait(img, a.model, face, $('stage').clientHeight * 1.15556 * (a.close ? 1.13 : 1))
     img.style.left = 50 + ((a.position ?? Number(slot)) - 3) * 14.2 + '%'
     img.style.zIndex = String(slot == s.speaker ? 2 : 1)
-    img.classList.toggle('dim', !!s.speaker && slot != s.speaker)
+    img.classList.toggle('dim', !!a.dim)
     img.classList.toggle('black', !!a.black)
+    img.classList.toggle('white', !!a.white)
     img.classList.toggle('closeup', !!a.close)
-    actors.push(img)
+    actors.push({ img, actor: a })
   }
   const background = image('images/' + state.bg)
   const popup = state.popup ? image('images/' + state.popup) : null
@@ -842,13 +860,14 @@ async function render() {
     storyFonts,
     animation,
     badge?.decode(),
-    ...[...actors, background, ...(popup ? [popup] : [])].map((img) => img.decode()),
+    actors.some(({ actor }) => actor.emote) && castView.preload(),
+    ...[...actors.map(({ img }) => img), background, ...(popup ? [popup] : [])].map((img) => img.decode()),
   ])
   if (stamp !== frameId || !current || state.at !== view.at) return
   // Commit the prepared visuals, motion, audio and text in one browser frame.
   // Image rendering or LAN transfer latency can delay the beat, never its
   // character update relative to dialogue that has already started.
-  commitCast(actors)
+  castView.commit(actors)
   presentationReady()
   snapshot()
   $('back').disabled = history.length < 2
@@ -946,7 +965,9 @@ function next() {
   if ($('choices').hidden) advance()
 }
 function seek(index) {
+  while (index > 0 && motionWait(history[index], steps[history[index].at])) index--
   if (index < 0) return
+  castView.clear()
   history.length = index + 1
   delete history.at(-1).answer
   state = structuredClone(history.at(-1))
@@ -955,6 +976,7 @@ function seek(index) {
   state.place = ''
 }
 async function exit() {
+  castView.clear()
   lobby.close()
   const origin = storyOrigin
   const completed = current && read(current.id, null)?.done
@@ -984,6 +1006,7 @@ async function exit() {
   $('episodes').scrollTop = pos
 }
 function finish() {
+  castView.clear()
   lobby.close()
   stopMedia()
   stopPreloading()

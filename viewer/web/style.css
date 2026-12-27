@@ -496,14 +496,35 @@ select {
   background: black;
   z-index: 3;
 }
+#cast .actor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: var(--place) 50%;
+  pointer-events: none;
+}
+#cast .emote {
+  position: absolute;
+  z-index: 3;
+  left: calc(var(--place) - 8.6824cqw);
+  top: calc(50% - 13.1081cqw);
+}
+#cast .closeup + .emote {
+  scale: 1.13;
+  transform-origin: 8.6824cqw 0;
+}
+#cast .emote span {
+  position: absolute;
+  background-size: 100% 100%;
+}
 #cast img {
   position: absolute;
   height: 115.556%;
   top: -9%;
   translate: -50% 0;
-  transition:
-    left 0.25s,
-    filter 0.23s;
+  transition: filter 0.23s;
   pointer-events: none;
 }
 #cast .dim {
@@ -512,20 +533,24 @@ select {
 #cast .black {
   filter: brightness(0);
 }
+#cast .white {
+  filter: brightness(0) invert(1);
+}
 #cast .closeup {
   scale: 1.13;
   transform-origin: 50% 30%;
 }
-.greeting,
-.jump,
-.hophop {
+/* Fallback for libraries imported before character animations were added. */
+.actor.greeting,
+.actor.jump,
+.actor.hophop {
   animation: hop 0.32s ease;
 }
-.hophop {
+.actor.hophop {
   animation-iteration-count: 2;
 }
-.shake,
-.stiff {
+.actor.shake,
+.actor.stiff {
   animation: shake 0.12s 3;
 }
 @keyframes hop {

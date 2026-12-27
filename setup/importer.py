@@ -131,6 +131,72 @@ def refresh_lobby_layers(project, source, python, node, dotnet):
             (dest/path).replace(assets/path)
 
 
+def verify_emotes(folder):
+    index = json.loads((folder/'index.json').read_text())
+    if not index or not (folder/'motions.css').stat().st_size:
+        raise ValueError('Missing character animations or emotes.')
+    for name, emote in index.items():
+        if not emote['parts'] or emote['length'] <= 0 or any(not part['frames'] for part in emote['parts']):
+            raise ValueError(f'Empty emote {name}')
+        files = [part['image'] for part in emote['parts']]
+        if 'sound' in emote:
+            files.append(emote['sound']['file'])
+        for file in files:
+            if not re.fullmatch(r'emote_[a-z0-9_-]+\.(?:png|wav)', file) or not (folder/file).stat().st_size:
+                raise ValueError(f'Invalid emote asset {file}')
+    return index
+
+
+def import_emotes(project, source, python, dotnet, table_key=None):
+    assets = project/'Assets'
+    env = dict(os.environ, BA_RESOURCE_ROOT=str(source), PYTHONUNBUFFERED='1')
+    if table_key:
+        env['BA_TABLE_KEY'] = table_key
+    elif (project/'.table-format').is_file():
+        env.setdefault('BA_TABLE_KEY', (project/'.table-format').read_text().strip())
+    with tempfile.TemporaryDirectory(dir=project, prefix='.import-') as stage:
+        subprocess.run([python, project/'import/emotes.py', '--tables'], cwd=stage, env=env, check=True)
+        subprocess.run([dotnet, project/'app/StoryViewer.dll', '--refresh-scripts', assets],
+                       cwd=stage, env=env, check=True)
+        new = Path(stage)/'Assets'
+        index = verify_emotes(new/'emotes')
+        # A partial upgrade may only annotate existing cues. Compare every row
+        # before swapping folders so that saved script offsets remain valid.
+        def without_emotes(path, check=False):
+            rows = json.loads(path.read_text(encoding='utf-8'))
+            for step in rows:
+                for cue in step.get('cues', []):
+                    key = cue.pop('emote', None)
+                    if check and cue.get('action') == 'em' and key not in index:
+                        raise ValueError(f'Unknown emote {key} in {path.name}')
+            return rows
+        if any(not (assets/'scenes'/p.name).is_file() for p in (new/'scenes').glob('*.json')):
+            raise ValueError('This game version adds stories. Run a full import to update your library.')
+        for path in (assets/'scenes').iterdir():
+            candidate = new/'scenes'/path.name
+            if path.name.startswith('t') or path.suffix != '.json':
+                shutil.copy2(path, candidate)
+            elif not candidate.is_file() or without_emotes(path) != without_emotes(candidate, check=True):
+                raise ValueError(f'Story {path.name} differs from your library. Use the same game version or run a full import.')
+        backup = project/'.backups'/f'emotes-{time.time_ns()}'
+        backup.mkdir(parents=True)
+        moved = []
+        try:
+            for name in ('scenes', 'emotes'):
+                if (assets/name).exists():
+                    (assets/name).rename(backup/name)
+                moved.append(name)
+                (new/name).rename(assets/name)
+        except OSError:
+            for name in reversed(moved):
+                if (assets/name).exists():
+                    (assets/name).rename(new/name)
+                if (backup/name).exists():
+                    (backup/name).rename(assets/name)
+            raise
+        print(f'Previous scenes kept at {backup}', flush=True)
+
+
 def import_assets(project, source, python, node, dotnet, table_key=None):
     source = locate_resource(source)
     if shutil.disk_usage(project).free < 20*1024**3:
@@ -158,6 +224,7 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         run(dotnet, project/'app/StoryViewer.dll', '--compile')
         run(python, project/'import/interactions.py')
         run(python, project/'import/scene_fx.py')
+        run(python, project/'import/emotes.py')
         run(python, project/'tests/verify.py')
     except BaseException:
         print(f'Import did not finish. The active library was preserved. Diagnostic files remain in {stage}', flush=True)

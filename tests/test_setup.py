@@ -19,6 +19,48 @@ spec.loader.exec_module(setup)
 
 
 class SetupTests(unittest.TestCase):
+    def test_emotes_only_requires_a_library(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
+            with self.assertRaisesRegex(ValueError, 'existing imported story library'):
+                setup.main(['--emotes-only'])
+
+    def test_emotes_update_preserves_story_positions_and_chats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scenes = root/'Assets/scenes'
+            scenes.mkdir(parents=True)
+            original = '[{"text":"Hi","cues":[{"action":"em"}]}]'
+            (scenes/'1.json').write_text(original)
+            (scenes/'t1.json').write_text('[{"chat":1}]')
+
+            def export(command, cwd, **_):
+                assets = Path(cwd)/'Assets'
+                if '--tables' in command:
+                    folder = assets/'emotes'
+                    folder.mkdir(parents=True)
+                    part = {'image': 'emote_a.png', 'frames': [[1, 0, 0, 1, 0, 0, 1]]}
+                    (folder/'index.json').write_text(json.dumps({'a': {'length': 1, 'parts': [part]}}))
+                    (folder/'motions.css').write_text('/* test */')
+                    (folder/'emote_a.png').write_bytes(b'fixture')
+                else:
+                    (assets/'scenes').mkdir()
+                    (assets/'scenes/1.json').write_text(json.dumps(rows))
+
+            with patch.object(importer.subprocess, 'run', side_effect=export):
+                rows = json.loads(original)
+                with self.assertRaisesRegex(ValueError, 'Unknown emote'):
+                    importer.import_emotes(root, root, sys.executable, 'dotnet')
+                rows[0]['cues'][0]['emote'] = 'a'
+                rows.append({'text': 'New line'})
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    importer.import_emotes(root, root, sys.executable, 'dotnet')
+                self.assertEqual((scenes/'1.json').read_text(), original)
+                rows.pop()
+                importer.import_emotes(root, root, sys.executable, 'dotnet')
+                self.assertEqual(json.loads((scenes/'1.json').read_text()), rows)
+                self.assertEqual((scenes/'t1.json').read_text(), '[{"chat":1}]')
+                self.assertEqual(next((root/'.backups').glob('emotes-*/scenes/1.json')).read_text(), original)
+
     def test_memo_effects_require_gallery(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
             with self.assertRaisesRegex(ValueError, 'existing MemoLobbies gallery'):

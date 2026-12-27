@@ -40,6 +40,11 @@ if (args.Contains("--battles"))
     BattleIndex.Refresh();
     return;
 }
+if (args is ["--refresh-scripts", var sourceAssets])
+{
+    new LibraryCompiler(sourceAssets).RefreshScripts();
+    return;
+}
 if (args.Contains("--compile"))
 {
     new LibraryCompiler().Compile();
@@ -145,6 +150,21 @@ async Task Serve(HttpContext ctx)
             file = Path.Join(assets, "fonts", "story.css");
             // Older imported libraries can still open without the optional fonts.
             if (!File.Exists(file)) return;
+        }
+        else if (Regex.IsMatch(path, @"^/emotes/(?:index\.json|motions\.css|emote_[a-z0-9_-]+\.(?:png|wav))$"))
+        {
+            file = Path.Join(assets, path);
+            if (!File.Exists(file) && path == "/emotes/motions.css")
+            {
+                response.ContentType = "text/css";
+                return;
+            }
+            if (!File.Exists(file) && path == "/emotes/index.json")
+            {
+                response.ContentType = "application/json";
+                if (request.Method == "GET") await response.WriteAsync("{}");
+                return;
+            }
         }
         else if (Regex.IsMatch(path, @"^/fonts/[a-zA-Z0-9_-]+\.ttf$")) file = Path.Join(assets, path);
         else if (Regex.IsMatch(path, @"^/lobbies/[a-z0-9_-]+\.(?:json|atlas|skel|webp)$")) file = Path.Join(assets, path);

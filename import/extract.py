@@ -61,7 +61,7 @@ def database():
 def tables(names=None):
     work.mkdir(exist_ok=True)
     db = database()
-    for name in names or ('ScenarioMode','ScenarioCharacterName','ScenarioBGName','BGM','AcademyFavorSchedule',
+    for name in names or ('ScenarioMode','ScenarioCharacterName','ScenarioCharacterEmotion','ScenarioBGName','BGM','AcademyFavorSchedule',
                  'Character','Localize','LocalizeEtc','LocalizeCharProfile','AcademyMessanger','EventContentScenario','EventContentStage','ScenarioScript'):
         print('Reading', name, flush=True)
         with (work/(name+'.bin')).open('wb') as f:

@@ -6,7 +6,7 @@ using static FlatRow;
 sealed record Episode(string Id, string Category, string Book, string Chapter, string Title,
     long[] Groups, string Art, string Icon = "", string? Kind = null, Battle? Battle = null);
 sealed record Actor(string Name, string Club, string Model);
-sealed record Cue(int Slot, string Model, string Face, string Action);
+sealed record Cue(int Slot, string Model, string Face, string Action, string? Emote = null);
 sealed class Step
 {
     public int Branch { get; set; }
@@ -25,23 +25,24 @@ sealed class Step
     public int Speaker { get; set; }
     public List<Cue>? Cues { get; set; }
     public int Wait { get; set; }
-    public void Cue(int slot, string model = "", string face = "", string action = "") =>
-        (Cues ??= []).Add(new(slot, model, face, action));
+    public void Cue(int slot, string model = "", string face = "", string action = "", string? emote = null) =>
+        (Cues ??= []).Add(new(slot, model, face, action, emote));
 }
-sealed class LibraryCompiler
+sealed class LibraryCompiler(string assets = "Assets")
 {
     const string Scenes = "Assets/scenes";
     readonly Dictionary<int, string> local = Rows("Localize").ToDictionary(r => r.Id(1), r => r.Text(6));
     readonly Dictionary<int, string> names = Rows("LocalizeEtc").ToDictionary(r => r.Id(1), r => r.Text(10));
     readonly Dictionary<int, Actor> actors = [];
+    readonly Dictionary<int, string> emotes = [];
     readonly Dictionary<long, string> titles = [];
     readonly Dictionary<int, string> backgrounds = [];
     readonly Dictionary<int, string> lobbyAnimations = [];
     readonly Dictionary<int, string> music = [];
     readonly HashSet<long> available = [], linked = [];
     readonly List<Episode> library = [];
-    readonly HashSet<string> files = Directory.EnumerateFiles("Assets", "*", SearchOption.AllDirectories)
-        .Select(p => p.Replace('\\', '/')[7..]).ToHashSet();
+    readonly HashSet<string> files = Directory.EnumerateFiles(assets, "*", SearchOption.AllDirectories)
+        .Select(p => Path.GetRelativePath(assets, p).Replace('\\', '/')).ToHashSet();
     static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault };
     static void Write(string file, object value) => File.WriteAllText(file, JsonSerializer.Serialize(value, Options));
@@ -55,6 +56,9 @@ sealed class LibraryCompiler
 
     void LoadResources()
     {
+        if (File.Exists(".import/ScenarioCharacterEmotion.bin"))
+            foreach (var r in Rows("ScenarioCharacterEmotion"))
+                emotes[r.Id(2)] = r.Text(1).ToLowerInvariant();
         foreach (var r in Rows("ScenarioCharacterName"))
         {
             string model = Leaf(r.Text(14)).Replace("characterspine_", "");
@@ -125,7 +129,18 @@ sealed class LibraryCompiler
                 }
             }
             else if (cmd.StartsWith('#') && int.TryParse(cmd.AsSpan(1), out slot))
-                step.Cue(slot, action: arg.ToLowerInvariant());
+            {
+                var action = arg.ToLowerInvariant();
+                string? emote = null;
+                if (action == "em" && fields.Length > 2)
+                {
+                    var token = fields[2];
+                    // A few bracketed markers include sentence punctuation outside the token.
+                    if (token.EndsWith("].", StringComparison.Ordinal)) token = token[..^1];
+                    emote = emotes.GetValueOrDefault(Hash(token));
+                }
+                step.Cue(slot, action: action, emote: emote);
+            }
             else switch (cmd)
                 {
                     case "#all": if (arg.Equals("hide", StringComparison.OrdinalIgnoreCase)) step.Cue(0, action: "hide"); break;
@@ -150,6 +165,11 @@ sealed class LibraryCompiler
                 }
         }
         return step;
+    }
+    public void RefreshScripts()
+    {
+        LoadResources();
+        CompileScripts();
     }
     void CompileScripts()
     {
@@ -257,8 +277,7 @@ sealed class LibraryCompiler
     }
     public void Compile()
     {
-        LoadResources();
-        CompileScripts();
+        RefreshScripts();
         Modes();
         Students();
         foreach (long id in available.Except(linked).Order().ToArray())

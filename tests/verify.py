@@ -24,6 +24,12 @@ if (assets/'fonts/story.css').is_file():
         assert (assets/'fonts'/(name+'.ttf')).read_bytes()[:4] in (b'\x00\x01\x00\x00', b'OTTO', b'true')
 scenes=set()
 actors=set()
+emotes = None
+emote_count = 0
+if (assets/'emotes').exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
+    from importer import verify_emotes
+    emotes = verify_emotes(assets/'emotes')
 lobbies=defaultdict(set)
 lines=messages=0
 for e in episodes:
@@ -69,8 +75,13 @@ for group in scenes:
             for f in videos[s['video']]:
                 require('video',f)
         for cue in s.get('cues',[]):
+            if emotes is not None and cue.get('action') == 'em':
+                assert cue.get('emote') in emotes, (group, cue)
+                emote_count += 1
             if cue['model']:
                 actors.add(cue['model'])
+if emotes is not None:
+    print(f'Checked {emote_count} story cues against {len(emotes)} emotes.')
 if (assets/'lobbies/index.json').is_file():
     if (assets/'memo-fx').exists():
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
