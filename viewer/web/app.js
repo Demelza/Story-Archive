@@ -263,6 +263,8 @@ const manualActs = [
     ],
   },
 ]
+// Banner entries accept bg_* names from Assets/images or .webp files from Assets/covers.
+// Cover paths may be bare filenames or start with "covers/".
 const art = {
   'act1-volume1': ['bg_cs_pv_24', ''],
   'act1-volume2': ['bg_gamedevroom', ''],
@@ -305,9 +307,9 @@ const chapterArt = {
 		3: ['bg_cs_arius_20', ''],
 	},
 	'act1-final': {
-		2: ['bg_cs_pv4_043_2', ''],
-		3: ['bg_cs_pv4_115', ''],
-		4: ['bg_cs_pv4_158', ''],
+		2: ['event_image_821.webp', ''],
+		3: ['event_image_822.webp', ''],
+		4: ['event_image_823.webp', ''],
 	},
 	'special-operation-act1-volume1': {
 		2: ['bg_frozenseaoperationroom', ''],
@@ -320,6 +322,12 @@ const chapterArt = {
 		2: ['bg_warehousefront_night', ''],
 	},
 }
+const bannerUrl = (asset) =>
+  asset.startsWith('covers/')
+    ? '/' + asset
+    : asset.toLowerCase().endsWith('.webp')
+      ? '/covers/' + asset
+      : '/images/' + asset + '.jpg'
 function updateBanner(first, chapterTitle) {
   const legacyKey = first.book.split(' ')[0]
   const inferredKey = /^\d+\.$/.test(legacyKey)
@@ -334,8 +342,7 @@ function updateBanner(first, chapterTitle) {
   const [background, model] =
     chapterArt[bannerKey]?.[chapter] || art[bannerKey] || art[legacyKey] || ['bg_view_schale', '']
   const event = first.category === 'Events' && first.art
-  $('banner').style.backgroundImage =
-    'url("/' + (event ? 'covers/' + first.art : 'images/' + background + '.jpg') + '")'
+  $('banner').style.backgroundImage = `url("${bannerUrl(event ? 'covers/' + first.art : background)}")`
   const lead = $('lead')
   const cast = first.icon
     ? first.icon.replace(/^(student|npc)_portrait_/, '').replace('.webp', '')
@@ -479,7 +486,7 @@ async function renderLibrary(scroll = false) {
     const isAct1Ex = specialOperationEx && shelfAct === '1'
     const isAct15Ex = specialOperationEx && shelfAct === '1.5'
     const thumb = isAct1Ex
-      ? 'event_image_701.webp'
+      ? 'digest_1_9.webp'
       : isAct15Ex
         ? 'specialoperation_volume_1.webp'
         : e.art || e.icon

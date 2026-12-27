@@ -18,6 +18,14 @@ async function smoke() {
     const ready = () => page.waitForSelector('#stage[aria-busy="false"]')
     await page.goto(base)
     await page.waitForSelector('.ep')
+    assert.deepEqual(
+      await page.evaluate(() => [
+        bannerUrl('bg_view_schale'),
+        bannerUrl('event_image_701.webp'),
+        bannerUrl('covers/event_image_701.webp'),
+      ]),
+      ['/images/bg_view_schale.jpg', '/covers/event_image_701.webp', '/covers/event_image_701.webp'],
+    )
     assert.equal(await page.locator('#tabs button').last().textContent(), 'Custom')
     assert.equal(await page.locator('#tabs').getByText('Special Operations', { exact: true }).count(), 0)
     assert.ok(
