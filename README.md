@@ -18,6 +18,12 @@ Windows:
 
 Please note that the Windows build is currently untested as I don't have a Windows machine on hand. If any issues are found during testing, they will be corrected asap.
 
+## Story videos
+
+The reader plays the game's video files at their scripted points in main, event and relationship stories. The **Music** slider controls the soundtrack. Open Settings or the story log to pause playback. Click the video or press Space to skip it. Returning to a video with Back or Continue starts it from the beginning.
+
+If the browser blocks automatic playback, select **Play video**. Scenes rendered by the game engine have no video file to play.
+
 ## Update
 
 If you already have installed Story Archive and would like to update it without installing the game assets again, you can run the command `./install.sh --skip-import` (Linux) or `install.bat --skip-import` (Windows) after pulling an updated version of the repo. Note that to update after new stories are added to the game, you will have to import assets again.

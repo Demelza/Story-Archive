@@ -98,11 +98,11 @@ let current,
 prefs.effects ??= 0.32
 const fx = new Audio(),
   bgm = new Audio(),
-  voice = new Audio(),
-  sound = new Audio()
+  voice = new Audio()
 bgm.loop = true
 function settings() {
   bgm.volume = Number(prefs.volume)
+  storyVideo.volume(prefs.volume)
   fx.volume = Number(prefs.effects)
   storySounds.volume()
   voice.volume = Number(prefs.voice)
@@ -110,6 +110,7 @@ function settings() {
 }
 function modal(title) {
   stopTimer()
+  storyVideo.pause()
   $('modalTitle').textContent = title
   $('content').replaceChildren()
   $('modal').showModal()
@@ -117,6 +118,7 @@ function modal(title) {
 }
 $('close').onclick = () => $('modal').close()
 $('modal').onclose = () => {
+  storyVideo.resume()
   if (current) schedule()
 }
 for (let b of document.querySelectorAll('.settings'))
@@ -136,7 +138,7 @@ for (let b of document.querySelectorAll('.settings'))
           speech.stop()
           if (current && !steps[state.at]?.battle && $('film').hidden) music(storyMusic(), true)
         }
-        if (key === 'reduce' && current && steps[state?.at]) render()
+        if (key === 'reduce' && current && steps[state?.at] && $('film').hidden) render()
       }
     }
     $('full').onclick = () =>
@@ -599,7 +601,7 @@ function advance(choice, quiet = false) {
     }
     if (
       s.text ||
-      videos[s.video] ||
+      s.video ||
       motionWait(state, s) ||
       (s.wait >= 750 && changed && state.bg !== 'bg_black.jpg' && !Object.keys(state.cast).length)
     ) {
@@ -715,9 +717,7 @@ function stopMedia(forward = false) {
     storySounds.stop()
   if (!forward || !speech.continues(steps[state.at])) speech.stop()
   fx.pause()
-  sound.pause()
-  $('film').pause()
-  $('film').hidden = true
+  if (!forward || !$('film').hidden) storyVideo.stop()
 }
 function play(audio, path) {
   audio.src = '/' + path
@@ -786,7 +786,10 @@ function upcomingAssets() {
       continue
     }
     if (step.branch && step.branch !== preview.branch) continue
-    if (step.video) break
+    if (step.video) {
+      storyVideo.preload(videos[step.video])
+      break
+    }
     if (step.battle) {
       if (current.battle.badge) assets.add('/images/' + current.battle.badge)
       count++
@@ -913,6 +916,15 @@ async function render(forward = false) {
   $('back').disabled = history.length < 2
   $('progress').value = (state.at + 1) / steps.length
   $('battle').hidden = !s.battle
+  if (s.video) {
+    lobby.close()
+    music('')
+    $('dialogue').hidden = $('choices').hidden = $('popup').hidden = $('location').hidden = true
+    stopPreloading()
+    storySounds.start(state.effects, actors)
+    storyVideo.start(videos[s.video])
+    return
+  }
   if (s.battle) {
     lobby.close()
     $('dialogue').hidden = $('choices').hidden = $('popup').hidden = $('location').hidden = true
@@ -936,13 +948,7 @@ async function render(forward = false) {
   $('location').hidden = !view.place
   $('location').textContent = display(view.place)
   locationTimer = setTimeout(() => ($('location').hidden = true), 2600)
-  const film = videos[s.video]
-  if (film) {
-    music('')
-    $('film').hidden = false
-    play($('film'), 'video/' + film[0])
-    if (film[1]) play(sound, 'video/' + film[1])
-  } else music(storyMusic())
+  music(storyMusic())
   storySounds.start(state.effects, actors)
   speech.start(s)
   const text = display(s.text)
@@ -1069,7 +1075,6 @@ function finish() {
     button('Back to library', exit),
   )
 }
-$('film').onended = next
 $('stage').onclick = (e) => {
   if (!e.target.closest('button')) next()
 }
@@ -1094,6 +1099,7 @@ $('log').onclick = () => {
 }
 document.addEventListener('keydown', (e) => {
   if (!current || $('modal').open) return
+  if (['Enter', ' '].includes(e.key) && e.target.closest('#filmStatus button')) return
   if (!$('choices').hidden) {
     if (['1', '2', '3', '4'].includes(e.key))
       $('choices').querySelectorAll('button')[Number(e.key) - 1]?.click()
