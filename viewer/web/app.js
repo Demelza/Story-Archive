@@ -16,6 +16,7 @@ const prefs = {
   volume: 0.22,
   effects: 0.32,
   voice: 0.8,
+  menuMusic: true,
   language: 'jp',
   speed: 22,
   reduce: false,
@@ -28,6 +29,7 @@ const sensible = {
   volume: level,
   effects: level,
   voice: level,
+  menuMusic: () => true,
   language: (v) => ['both', 'jp', 'kr', 'off'].includes(v),
   speed: (v) => [42, 22, 10, 0].includes(v),
   reduce: () => true,
@@ -167,7 +169,12 @@ function settings() {
   fx.volume = Number(prefs.effects)
   voice.volume = Number(prefs.voice)
   document.body.classList.toggle('reduce', prefs.reduce)
+  syncMenuMusic()
 }
+function syncMenuMusic() {
+  if (!current) music(prefs.menuMusic ? 'theme_12.ogg' : '')
+}
+document.addEventListener('pointerdown', syncMenuMusic, { once: true })
 function modal(title) {
   stopTimer()
   $('modalTitle').textContent = title
@@ -189,7 +196,7 @@ for (let b of document.querySelectorAll('.settings'))
     area.append($('prefs').content.cloneNode(true))
     for (let key of Object.keys(prefs)) {
       const input = $(key),
-        attr = key === 'reduce' ? 'checked' : 'value'
+        attr = input.type === 'checkbox' ? 'checked' : 'value'
       input[attr] = prefs[key]
       input.oninput = () => {
         prefs[key] = typeof prefs[key] === 'number' ? Number(input[attr]) : input[attr]
@@ -238,6 +245,7 @@ const art = {
   Prologue: ['bg_aronaroom', 'arona'],
 }
 async function renderLibrary(scroll = false) {
+  syncMenuMusic()
   const q = $('query').value.toLowerCase().trim()
   const cat = selection.category
   $('tabs').replaceChildren(
@@ -1263,7 +1271,10 @@ function stopMedia(keep = false, passing = false) {
 }
 function play(audio, path) {
   audio.src = '/' + path
-  audio.play().catch(() => {})
+  audio.play().catch(() => {
+    if (audio === bgm && !current && prefs.menuMusic && bgm.dataset.track === 'theme_12.ogg')
+      delete bgm.dataset.track
+  })
 }
 function music(path) {
   if (bgm.dataset.track === path) return

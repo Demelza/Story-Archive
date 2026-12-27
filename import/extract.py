@@ -117,6 +117,7 @@ def media():
                 raise ValueError(f'Catalog mismatch in {f}')
             print(f.name,len(files),flush=True)
     shutil.copyfile(stream/'Audio/BGM/Theme_01.ogg',out/'music/theme_01.ogg')
+    shutil.copyfile(stream/'Audio/BGM/Theme_12.ogg',out/'music/theme_12.ogg')
 
 if __name__=='__main__':
     tables()

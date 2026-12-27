@@ -32,6 +32,20 @@ async function smoke() {
     await page.locator('#tabs').getByText('Main Story', { exact: true }).click()
     await page.locator('#books button').filter({ hasText: '1. Foreclosure Task Force' }).click()
     await page.click('header .settings')
+    const savedMenuMusicOff = page.waitForResponse(
+      (response) => response.url() === base + 'settings' && response.request().method() === 'PUT',
+    )
+    await page.locator('#menuMusic').setChecked(false)
+    await savedMenuMusicOff
+    assert.equal(await page.evaluate(() => bgm.dataset.track), '')
+    assert.equal((await (await page.request.get(base + 'settings')).json()).menuMusic, false)
+    const savedMenuMusicOn = page.waitForResponse(
+      (response) => response.url() === base + 'settings' && response.request().method() === 'PUT',
+    )
+    await page.locator('#menuMusic').setChecked(true)
+    await savedMenuMusicOn
+    assert.equal(await page.evaluate(() => bgm.dataset.track), 'theme_12.ogg')
+    assert.equal((await (await page.request.get(base + 'settings')).json()).menuMusic, true)
     await page.selectOption('#speed', '0')
     await page.fill('#username', 'Test')
     await page.click('#close')
