@@ -31,6 +31,11 @@ if (assets/'weather').exists():
     from importer import verify_weather, verify_scene_effects
     weather = verify_weather(assets/'weather')
     print(f'Checked {len(weather)} story effects and filters.')
+if (assets/'audio').exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
+    from importer import verify_audio
+    tracks = verify_audio(assets/'audio')
+    print(f'Checked {len(tracks)} scene voice tracks.')
 emote_count = 0
 if (assets/'emotes').exists():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
@@ -77,8 +82,15 @@ for group in scenes:
         if s.get('lobbyAnimation'):
             lobbies[Path(s['bg']).stem].add(s['lobbyAnimation'])
         for key,folder in [('bg','images'),('popup','images'),('music','music'),('sound','effects'),
-                           ('korean',''),('japanese','')]:
+                           ('musicKorean','music'),('musicEnglish','music'),('korean',''),('japanese','')]:
             require(folder,s.get(key))
+        for clip in s.get('speech', []):
+            require('', clip.get('japanese'))
+            require('', clip.get('korean'))
+        if emotes:
+            for cue in [*s.get('before', []), s]:
+                if name := cue.get('emoteSound'):
+                    assert emotes[name].get('sound'), (group, name)
         if s.get('video'):
             for f in videos[s['video']]:
                 require('video',f)

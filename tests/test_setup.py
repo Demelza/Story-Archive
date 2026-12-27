@@ -19,6 +19,23 @@ spec.loader.exec_module(setup)
 
 
 class SetupTests(unittest.TestCase):
+    def test_audio_update_requires_a_library_and_valid_clips(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
+            with self.assertRaisesRegex(ValueError, 'existing imported story library'):
+                setup.main(['--audio-only'])
+            folder = Path(tmp)/'audio'
+            folder.mkdir()
+            path = folder/'jp_clip.ogg'
+            tracks = {'sc01/Talk': [{'time': 0, 'japanese': 'audio/jp_clip.ogg'}]}
+            (folder/'index.json').write_text(json.dumps(tracks))
+            with self.assertRaises(FileNotFoundError):
+                importer.verify_audio(folder)
+            path.write_bytes(b'bad')
+            with self.assertRaisesRegex(ValueError, 'Invalid recording'):
+                importer.verify_audio(folder)
+            path.write_bytes(b'OggS')
+            self.assertEqual(importer.verify_audio(folder), tracks)
+
     def test_story_effects_require_complete_assets(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
             with self.assertRaisesRegex(ValueError, 'existing imported story library'):

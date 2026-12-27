@@ -131,6 +131,27 @@ def refresh_lobby_layers(project, source, python, node, dotnet):
             (dest/path).replace(assets/path)
 
 
+def verify_audio(folder):
+    tracks = json.loads((folder/'index.json').read_text())
+    if not tracks:
+        raise ValueError('No scene voice clips found. Check the game installation.')
+    for name, events in tracks.items():
+        times = [event['time'] for event in events]
+        if not times or times[0] != 0 or times != sorted(times):
+            raise ValueError(f'Invalid voice timing on {name}')
+        for event in events:
+            paths = [event[lang] for lang in ('japanese', 'korean') if event.get(lang)]
+            if not paths:
+                raise ValueError(f'Missing recording on {name}')
+            for path in paths:
+                if not re.fullmatch(r'audio/(jp|kr)_[a-z0-9_-]+\.ogg', path):
+                    raise ValueError(f'Invalid recording path {path}')
+                with (folder.parent/path).open('rb') as clip:
+                    if clip.read(4) != b'OggS':
+                        raise ValueError(f'Invalid recording {path}')
+    return tracks
+
+
 def verify_emotes(folder):
     index = json.loads((folder/'index.json').read_text())
     if not index or not (folder/'motions.css').stat().st_size:
@@ -182,7 +203,7 @@ def verify_scene_effects(step, effects):
             raise ValueError('Invalid camera width')
 
 
-def import_emotes(project, source, python, dotnet, table_key=None, weather=False):
+def import_emotes(project, source, python, dotnet, table_key=None, weather=False, audio_node=None):
     assets = project/'Assets'
     env = dict(os.environ, BA_RESOURCE_ROOT=str(source), PYTHONUNBUFFERED='1')
     if table_key:
@@ -191,11 +212,18 @@ def import_emotes(project, source, python, dotnet, table_key=None, weather=False
         env.setdefault('BA_TABLE_KEY', (project/'.table-format').read_text().strip())
     with tempfile.TemporaryDirectory(dir=project, prefix='.import-') as stage:
         subprocess.run([python, project/'import/emotes.py', '--tables'], cwd=stage, env=env, check=True)
+        if audio_node:
+            for cmd in ([python, project/'import/memories.py', '--audio'],
+                        [audio_node, project/'import/story_audio.mjs'],
+                        [python, project/'import/extras.py', '--audio']):
+                subprocess.run(cmd, cwd=stage, env=env, check=True)
         if weather:
             subprocess.run([python, project/'import/weather.py'], cwd=stage, env=env, check=True)
         subprocess.run([dotnet, project/'app/StoryViewer.dll', '--refresh-scripts', assets],
                        cwd=stage, env=env, check=True)
         new = Path(stage)/'Assets'
+        if audio_node:
+            verify_audio(new/'audio')
         index = verify_emotes(new/'emotes')
         effects = verify_weather(new/'weather') if weather else None
         # A partial upgrade may only annotate existing cues. Compare every row
@@ -205,7 +233,8 @@ def import_emotes(project, source, python, dotnet, table_key=None, weather=False
             for step in rows:
                 if check and effects:
                     verify_scene_effects(step, effects)
-                for field in ('camera', 'shake', 'weather', 'bursts', 'before'):
+                for field in ('camera', 'shake', 'weather', 'bursts', 'before', 'musicKorean',
+                              'musicEnglish', 'speech', 'speechDelay', 'speechOffset', 'emoteSound'):
                     step.pop(field, None)
                 for cue in step.get('cues', []):
                     cue.pop('radio', None)
@@ -225,7 +254,12 @@ def import_emotes(project, source, python, dotnet, table_key=None, weather=False
         backup.mkdir(parents=True)
         moved = []
         try:
-            for name in (('scenes', 'emotes', 'weather') if weather else ('scenes', 'emotes')):
+            folders = ['scenes', 'emotes']
+            if weather:
+                folders.append('weather')
+            if audio_node:
+                folders.append('audio')
+            for name in folders:
                 if (assets/name).exists():
                     (assets/name).rename(backup/name)
                 moved.append(name)
@@ -261,6 +295,8 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         run(node, project/'import/poses.mjs')
         for script in ('extras.py', 'videos.py', 'effects.py', 'battles.py', 'memories.py'):
             run(python, project/'import'/script)
+        run(node, project/'import/story_audio.mjs')
+        run(python, project/'import/extras.py', '--audio')
         run(node, project/'import/poses.mjs', '--memories')
         run(python, project/'import/lobbies.py')
         run(dotnet, project/'app/StoryViewer.dll', '--memories')

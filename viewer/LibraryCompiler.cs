@@ -9,6 +9,7 @@ sealed record Actor(string Name, string Club, string Model, bool Radio);
 sealed record Cue(int Slot, string Model, string Face, string Action, string? Emote = null, bool Radio = false);
 sealed record Camera(int X, int Y, int Width, int Time);
 sealed record Burst(string Effect, int Slot, int X, int Y);
+sealed record SceneClip(int Time, string? Korean, string? Japanese);
 sealed class Step
 {
     public int Branch { get; set; }
@@ -20,6 +21,16 @@ sealed class Step
     public List<Burst>? Bursts { get; set; }
     public List<Step>? Before { get; set; }
     public string? Music { get; set; }
+    public string? MusicKorean { get; set; }
+    public string? MusicEnglish { get; set; }
+    public string? EmoteSound { get; set; }
+    public SceneClip[]? Speech { get; set; }
+    public int SpeechOffset { get; set; }
+    public int? SpeechDelay { get; set; }
+    [JsonIgnore] public SceneClip[]? Track { get; set; }
+    [JsonIgnore] public bool IsCaption { get; set; }
+    [JsonIgnore] public int CaptionWait { get; set; }
+    [JsonIgnore] public bool CaptionLabel { get; set; }
     public string? Popup { get; set; }
     public string? Sound { get; set; }
     public string? Video { get; set; }
@@ -47,6 +58,8 @@ sealed class LibraryCompiler(string assets = "Assets")
     readonly Dictionary<int, string> backgrounds = [];
     readonly Dictionary<int, string> lobbyAnimations = [];
     readonly Dictionary<int, string> music = [];
+    readonly Dictionary<int, string> koreanMusic = [], englishMusic = [];
+    readonly Dictionary<int, SceneClip[]> sceneVoices = [];
     readonly HashSet<long> available = [], linked = [];
     readonly List<Episode> library = [];
     readonly HashSet<string> files = Directory.EnumerateFiles(assets, "*", SearchOption.AllDirectories)
@@ -78,6 +91,10 @@ sealed class LibraryCompiler(string assets = "Assets")
             var sprite = alternatives.Select(x => x.EndsWith("spr") ? x : x + "_spr").FirstOrDefault(x => files.Contains($"cast/{x}.json")) ?? "";
             actors[r.Id(1)] = new(r.Text(11), r.Text(12), sprite, r.Id(13) == 1);
         }
+        var index = "Assets/audio/index.json";
+        if (!File.Exists(index)) index = Path.Combine(assets, "audio/index.json");
+        var speech = File.Exists(index)
+            ? JsonSerializer.Deserialize<Dictionary<string, SceneClip[]>>(File.ReadAllText(index), Options) : null;
         foreach (var r in Rows("ScenarioBGName"))
         {
             var key = Leaf(r.Text(3));
@@ -94,6 +111,8 @@ sealed class LibraryCompiler(string assets = "Assets")
                 var name = key[8..];
                 if (name.StartsWith("sc12000_01_")) name = "sc12000_01";
                 image = Asset("images", name, "webp");
+                if (speech?.TryGetValue(name + "/" + r.Text(6), out var track) == true)
+                    sceneVoices[r.Id(1)] = track;
             }
             if (image != "") backgrounds[r.Id(1)] = image;
         }
@@ -101,7 +120,16 @@ sealed class LibraryCompiler(string assets = "Assets")
         {
             var key = Leaf(r.FirstString(3));
             music[r.Id(1)] = Asset("music", key, "ogg");
+            string alternate = Asset("music", Leaf(r.StringAtIndex(3, 1)), "ogg");
+            if (alternate != "") koreanMusic[r.Id(1)] = alternate;
         }
+        // Some regional releases use separate BGM IDs instead of a second file.
+        if (File.Exists(".import/BGM_Global.bin"))
+            foreach (var r in Rows("BGM_Global"))
+            {
+                if (music.GetValueOrDefault(r.Id(2)) is { Length: > 0 } kr) koreanMusic[r.Id(1)] = kr;
+                if (music.GetValueOrDefault(r.Id(6)) is { Length: > 0 } en) englishMusic[r.Id(1)] = en;
+            }
     }
 
     // Scenario commands and the corresponding UI_FX prefab names.
@@ -126,13 +154,22 @@ sealed class LibraryCompiler(string assets = "Assets")
         var step = new Step { Branch = row.Id(2) };
         if (row.Text(4) != "")
         {
-            string sound = Asset("effects", Leaf(row.Text(4)), "wav");
+            const string prefix = "sfx_emoticon_motion_";
+            string key = Leaf(row.Text(4));
+            if (key.StartsWith(prefix)) step.EmoteSound = key[prefix.Length..];
+            string sound = Asset("effects", key, "wav");
             if (sound != "") step.Sound = sound;
         }
         if (row.Id(6) != 0) step.Bg = backgrounds.GetValueOrDefault(row.Id(6));
         step.LobbyAnimation = lobbyAnimations.GetValueOrDefault(row.Id(6));
         step.Weather = weather.GetValueOrDefault(row.Id(7));
-        if (row.Id(3) != 0) step.Music = music.GetValueOrDefault(row.Id(3), "");
+        step.Track = sceneVoices.GetValueOrDefault(row.Id(6));
+        if (row.Id(3) != 0)
+        {
+            step.Music = music.GetValueOrDefault(row.Id(3), "");
+            step.MusicKorean = koreanMusic.GetValueOrDefault(row.Id(3));
+            step.MusicEnglish = englishMusic.GetValueOrDefault(row.Id(3));
+        }
         if (row.Text(8) != "") step.Popup = Asset("images", Leaf(row.Text(8)), "png");
         var voice = unchecked((uint)row.Id(14)).ToString();
         if (voice != "0")
@@ -197,13 +234,58 @@ sealed class LibraryCompiler(string assets = "Assets")
                         step.Type = "title"; break;
                     case "#nextepisode": step.Type = "next"; break;
                     case "#place": step.Type = "place"; break;
-                    case "#st": case "#stm": step.Type = "caption"; break;
+                    case "#st": case "#stm": case "#str":
+                        step.IsCaption = true;
+                        if (cmd != "#str") step.Type = "caption";
+                        if (Regex.Match(row.Text(13), @"^(?:\[log=[^\]]+\])?\[wa:(\d+)\]") is { Success: true } wait)
+                            step.CaptionWait = Number(wait.Groups[1].Value);
+                        step.CaptionLabel = fields.ElementAtOrDefault(2) == "instant" && fields.ElementAtOrDefault(3) is "90" or "70";
+                        break;
                     case "#wait": if (int.TryParse(arg, out int ms)) step.Wait = ms; break;
                     case "#video": case "#videons": case "#videons2": step.Video = Leaf(arg); break;
                 }
         }
         return step;
     }
+    // Dialogue in a scene animation may start several rows after the background
+    // change and span multiple captions. Preserve the waits for seeking and Auto.
+    static void LinkSpeech(List<Step> steps)
+    {
+        SceneClip[]? track = null;
+        Step? previous = null;
+        string? speaker = null;
+        int offset = 0;
+        foreach (var s in steps)
+        {
+            if (s.Bg != null)
+            {
+                track = s.Track;
+                previous = null;
+                speaker = null;
+                offset = 0;
+            }
+            if (track == null) continue;
+            if (s.Text != null)
+            {
+                if (!s.IsCaption) { track = null; continue; }
+                if (s.CaptionLabel)
+                {
+                    if (previous == null) { speaker ??= s.Text; continue; }
+                    if (!previous.CaptionLabel && speaker != s.Text) { track = null; continue; }
+                }
+                if (previous != null)
+                {
+                    offset += s.CaptionWait;
+                    previous.SpeechDelay = offset - previous.SpeechOffset;
+                }
+                s.Speech = track;
+                s.SpeechOffset = offset;
+                previous = s;
+            }
+            if (previous != null) offset += s.Wait;
+        }
+    }
+
     public void RefreshScripts()
     {
         LoadResources();
@@ -226,7 +308,7 @@ sealed class LibraryCompiler(string assets = "Assets")
                 if (pending.Remove(id, out var before)) s.Before = before;
                 steps.Add(s);
             }
-            else if (s.Camera != null || s.Shake || s.Bursts != null || s.Weather != null)
+            else if (s.EmoteSound != null || s.Camera != null || s.Shake || s.Bursts != null || s.Weather != null)
             {
                 if (!pending.TryGetValue(id, out var before)) pending[id] = before = [];
                 before.Add(s);
@@ -235,6 +317,7 @@ sealed class LibraryCompiler(string assets = "Assets")
         foreach (var (id, steps) in scenes)
         {
             if (!steps.Any(s => !string.IsNullOrEmpty(s.Text) || (id >= 100 && s.Video != null))) continue;
+            LinkSpeech(steps);
             available.Add(id);
             Write($"{Scenes}/{id}.json", steps);
         }

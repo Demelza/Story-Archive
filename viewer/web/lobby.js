@@ -6,10 +6,14 @@ const lobby = (() => {
   let renderer, entry, frame, deadline, continues, effectsIndex, engine
   const speechTimers = []
 
-  function pause() {
-    cancelAnimationFrame(frame)
+  function cancelSpeech() {
     for (const timer of speechTimers) clearTimeout(timer)
     speechTimers.length = 0
+  }
+
+  function pause() {
+    cancelAnimationFrame(frame)
+    cancelSpeech()
     deadline = undefined
     continues = false
   }
@@ -308,7 +312,7 @@ const lobby = (() => {
     if (previousClip && !events.length && cue.caption > 0) events.push(previousClip)
     for (const event of events) {
       const clip = item.voices[event.key]
-      if (!clip || step.japanese || step.korean) continue
+      if (!clip || voicePath(step)) continue
       speechTimers.push(setTimeout(() => {
         const path = prefs.language === 'both' ? clip.jp || clip.kr : clip[prefs.language]
         if (!path) return
@@ -365,7 +369,7 @@ const lobby = (() => {
     renderer = null
   })
   return {
-    cue, prepare, show, replay, warm, preload, pause, close,
+    cue, prepare, show, replay, warm, preload, pause, close, cancelSpeech,
     get continues() { return continues },
     get active() { return !canvas.hidden },
     get delay() { return deadline === undefined ? null : Math.max(0, deadline - performance.now()) },

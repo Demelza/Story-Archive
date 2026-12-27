@@ -24,6 +24,13 @@ If you already have installed Story Archive and would like to update it without 
 
 To refresh the stories and enable animated Memorial Lobbies on an older installation, stop the viewer and run the full installer again with the updated game folder. Allow about 20 GiB of free space during import. The installer verifies the new library and keeps the previous one in `.backups/`.
 
+Full installs include scene voice clips, standalone emote sounds and language-specific songs. To add them to an existing library, stop the viewer and use the same game version you imported originally.
+
+- Linux — `./install.sh --audio-only "/path/to/BlueArchive"`
+- Windows — `install.bat --audio-only "C:\path\to\BlueArchive"`
+
+In Settings, **Voice** also selects the song version. **Korean** uses Korean vocals where available. **Japanese**, **Any available** and **Off** use the default song for the English story. **Any available** prefers Japanese dialogue and falls back to Korean. **Off** silences dialogue and leaves music and sound effects at their own volume settings.
+
 Full installs include environmental effects, camera movement, radio portraits, character animations and emotes. To add all of them to an existing library, stop the server and use the same game version you imported originally.
 
 - Linux — `./install.sh --story-fx-only "/path/to/BlueArchive"`
@@ -36,7 +43,7 @@ To refresh just character animations and emotes, use the smaller update.
 - Linux — `./install.sh --emotes-only "/path/to/BlueArchive"`
 - Windows — `install.bat --emotes-only "C:\path\to\BlueArchive"`
 
-The installer checks that existing story lines and save positions match before updating the scenes and keeps a backup in `.backups`. Restart the server and refresh the browser. The effects volume controls emote sounds. Reduced motion keeps the symbols visible without animating them. The story effects, camera, radio, emote importer and movement paths adapt [Moffein’s contribution](https://github.com/Demelza/Story-Archive/pull/2).
+The installer checks that existing story lines and save positions match before updating the scenes and keeps a backup in `.backups`. Restart the server and refresh the browser. The effects volume controls emote sounds. Reduced motion keeps the symbols visible without animating them. The story effects, camera, radio, emote importer, movement paths, voice markers and music selection adapt [Moffein’s contribution](https://github.com/Demelza/Story-Archive/pull/2).
 
 To refresh an existing MemoLobbies gallery, run `./install.sh --interactions-only "/path/to/BlueArchive"` on Linux or `install.bat --interactions-only "C:\path\to\BlueArchive"` on Windows. This updates music cues, thumbnails and touch controls. If you already imported visual effects, it also adds missing opening animations for relationship stories.
 

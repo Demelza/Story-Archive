@@ -170,5 +170,5 @@ const castView = (() => {
     for (const layer of [...cast.children]) if (!keep.has(layer)) remove(layer)
   }
 
-  return { preload, commit, clear }
+  return { preload, commit, clear, sound: (name) => emotes[name]?.sound }
 })()

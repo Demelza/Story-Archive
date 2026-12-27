@@ -54,6 +54,8 @@ async function smoke() {
       await ready()
     }
     await page.click('#choices button')
+    // Let the page-turn sound and its scripted pause finish before saving.
+    await page.waitForSelector('#dialogue:visible')
     await ready()
     const line = await page.textContent('#line')
     await page.click('#exit')

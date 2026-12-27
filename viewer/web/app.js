@@ -104,6 +104,7 @@ bgm.loop = true
 function settings() {
   bgm.volume = Number(prefs.volume)
   fx.volume = Number(prefs.effects)
+  storySounds.volume()
   voice.volume = Number(prefs.voice)
   document.body.classList.toggle('reduce', prefs.reduce)
 }
@@ -130,7 +131,11 @@ for (let b of document.querySelectorAll('.settings'))
         prefs[key] = input[attr]
         save('prefs', prefs)
         settings()
-        if (key === 'language') voice.pause()
+        if (key === 'language') {
+          lobby.cancelSpeech()
+          speech.stop()
+          if (current && !steps[state.at]?.battle && $('film').hidden) music(storyMusic(), true)
+        }
         if (key === 'reduce' && current && steps[state?.at]) render()
       }
     }
@@ -458,6 +463,7 @@ const initial = () => ({
   bg: 'bg_black.jpg',
   lobby: null,
   music: '',
+  effects: [],
   popup: '',
   place: '',
 })
@@ -520,7 +526,7 @@ function focusCast(step) {
 // frame without adding a row to the script or shifting saved line numbers.
 function motionWait(scene, step) {
   return step.wait > 0 && !step.text && !step.video && !scene.lobby && !step.battle &&
-    (scene.pan || scene.shake || scene.weatherChanged || scene.bursts.length ||
+    (step.sound || step.emoteSound || scene.pan || scene.shake || scene.weatherChanged || scene.bursts.length ||
      Object.keys(scene.leaving).length > 0 || Object.values(scene.cast).some(
       (actor) => actor.action || actor.enter || actor.moved || actor.emote))
 }
@@ -544,7 +550,7 @@ function advance(choice, quiet = false) {
   resetActions(state)
   state.popup = ''
   let changed = false
-  state.effect = ''
+  state.effects = []
   while (++state.at < steps.length) {
     const s = steps[state.at]
     if (s.reset) {
@@ -574,8 +580,15 @@ function advance(choice, quiet = false) {
           ? lobby.cue(steps, state.at, state.branch)
           : null
     }
-    if (s.music !== undefined) state.music = s.music
-    if (s.sound) state.effect = s.sound
+    if (s.music !== undefined) {
+      state.music = s.musicEnglish || s.music
+      state.musicKorean = s.musicKorean
+    }
+    for (const cue of [...(s.before || []), s]) {
+      if (cue.branch && cue.branch !== state.branch) continue
+      if (cue.sound) state.effects.push({ sound: cue.sound })
+      if (cue.emoteSound) state.effects.push({ emoteSound: cue.emoteSound })
+    }
     if (s.popup) state.popup = s.popup
     for (const c of s.cues || []) cue(c)
     scenery.direct(state, s)
@@ -592,7 +605,7 @@ function advance(choice, quiet = false) {
     ) {
       if (state.lobby && s.type === 'caption') state.lobby.caption++
       history.push(structuredClone(state))
-      if (!quiet) render()
+      if (!quiet) render(true)
       state.place = ''
       return
     }
@@ -690,16 +703,18 @@ function presentationReady() {
 }
 function stopTimer() {
   clearTimeout(timer)
+  voice.onended = voice.onerror = null
 }
-function stopMedia() {
+function stopMedia(forward = false) {
   lobby.pause()
   stopTimer()
   clearInterval(typing)
   typing = null
   clearTimeout(locationTimer)
-  voice.onended = null
+  if (!forward || steps[state.at]?.battle || steps[state.at]?.video || history.at(-2)?.bg !== state.bg)
+    storySounds.stop()
+  if (!forward || !speech.continues(steps[state.at])) speech.stop()
   fx.pause()
-  voice.pause()
   sound.pause()
   $('film').pause()
   $('film').hidden = true
@@ -708,11 +723,15 @@ function play(audio, path) {
   audio.src = '/' + path
   audio.play().catch(() => {})
 }
-function music(path) {
+function music(path, preserveTime = false) {
   if (bgm.dataset.track === path) return
   bgm.dataset.track = path
+  const offset = preserveTime ? bgm.currentTime : 0
   bgm.pause()
-  if (path && path !== 'mute.ogg') play(bgm, 'music/' + path)
+  if (path && path !== 'mute.ogg') {
+    play(bgm, 'music/' + path)
+    if (offset) bgm.currentTime = offset
+  }
 }
 function schedule() {
   stopTimer()
@@ -727,16 +746,15 @@ function schedule() {
       advance()
     }, s.wait)
   } else if (!s.text || auto) {
-    timer = setTimeout(
-      () => {
-        if (voice.paused || voice.ended || lobby.continues) next()
-        else
-          voice.onended = () => {
-            if ((!s.text || auto) && !$('modal').open) next()
-          }
-      },
-      lobby.delay ?? (!s.text ? (state.pan ? s.wait : Math.min(s.wait, 2000)) : Math.max(1450, display(s.text).length * 27)),
-    )
+    const captionDelay = speech.delay(s)
+    const delay = s.text ? Math.max(1450, display(s.text).length * 27)
+      : state.pan || s.sound || s.emoteSound ? s.wait : Math.min(s.wait, 2000)
+    function ready() {
+      if (speech.pending) timer = setTimeout(ready, 100)
+      else if (voice.paused || voice.ended || lobby.continues || captionDelay != null) next()
+      else voice.onended = voice.onerror = next
+    }
+    timer = setTimeout(ready, lobby.delay ?? captionDelay ?? delay)
   }
 }
 let preloadController
@@ -842,8 +860,8 @@ function preloadNext(stamp) {
     }
   }, 0)
 }
-async function render() {
-  stopMedia()
+async function render(forward = false) {
+  stopMedia(forward)
   const stamp = ++frameId
   const s = steps[state.at],
     view = history.at(-1)
@@ -876,7 +894,7 @@ async function render() {
     storyFonts,
     animation,
     badge?.decode(),
-    actors.some(({ actor }) => actor.emote) && castView.preload(),
+    (actors.some(({ actor }) => actor.emote) || state.effects.some((cue) => cue.emoteSound)) && castView.preload(),
     ...[...actors.map(({ img }) => img), background, ...(popup ? [popup] : [])].map((img) => img.decode()),
   ])
   if (stamp !== frameId || !current || state.at !== view.at) return
@@ -920,10 +938,9 @@ async function render() {
     $('film').hidden = false
     play($('film'), 'video/' + film[0])
     if (film[1]) play(sound, 'video/' + film[1])
-  } else music(state.music)
-  if (state.effect && prefs.effects > 0) play(fx, 'effects/' + state.effect)
-  const clip = { kr: s.korean, jp: s.japanese, both: s.japanese || s.korean }[prefs.language]
-  if (clip) play(voice, clip)
+  } else music(storyMusic())
+  storySounds.start(state.effects, actors)
+  speech.start(s)
   const text = display(s.text)
   const choices = options(text)
   $('choices').hidden = !choices.length

@@ -188,6 +188,7 @@ async Task Serve(HttpContext ctx)
                 return;
             }
         }
+        else if (Regex.IsMatch(path, @"^/audio/(?:jp|kr)_[a-z0-9_-]+\.ogg$")) file = Path.Join(assets, path);
         else if (Regex.IsMatch(path, @"^/(?:index\.html|style\.css|[a-z]+\.js)$")) file = Path.Join(web, path);
         else if (Regex.IsMatch(path, @"^/(?:library\.json|(?:scenes|images|music|effects|kr|jp|covers|video)/[^/]+\.(?:json|webp|jpg|png|ogg|wav|mp4))$"))
         {

@@ -27,11 +27,12 @@ sealed class FlatRow
     public int Id(int field) => Position(field) is > 0 and var p ? Int(p) : 0;
     public bool Flag(int field) => Position(field) is > 0 and var p && data[p] != 0;
     public string Text(int field) => StringAt(Indirect(Position(field)));
-    public string FirstString(int field)
+    public string StringAtIndex(int field, int index)
     {
         var p = Indirect(Position(field));
-        return p == 0 || Int(p) == 0 ? "" : StringAt(Indirect(p + 4));
+        return p == 0 || (uint)index >= Int(p) ? "" : StringAt(Indirect(p + 4 + index * 4));
     }
+    public string FirstString(int field) => StringAtIndex(field, 0);
     public IEnumerable<long> Ids(int field)
     {
         var p = Indirect(Position(field));
