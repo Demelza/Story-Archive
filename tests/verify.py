@@ -72,6 +72,11 @@ for group in scenes:
             if cue['model']:
                 actors.add(cue['model'])
 if (assets/'lobbies/index.json').is_file():
+    if (assets/'memo-fx').exists():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'setup'))
+        from importer import verify_memo_effects
+        effects = verify_memo_effects(assets/'memo-fx', assets/'lobbies/index.json')
+        print(f'Checked effects for {len(effects)} MemoLobbies.')
     gallery=read('lobbies/index.json')
     assert len({m['model'] for m in gallery}) == len(gallery)
     for memo in gallery:

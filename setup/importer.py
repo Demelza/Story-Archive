@@ -1,5 +1,7 @@
 """Stage and verify imported assets before replacing the active library."""
+import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,6 +21,64 @@ def locate_resource(game):
                 raise ValueError('Expected the Global PC installation with Windows asset bundles.')
             return candidate
     raise ValueError('Cannot find Preload/TableBundles/ExcelDB.db in the supplied Global PC installation.')
+
+
+def verify_memo_effects(folder, gallery):
+    models = {entry['model'] for entry in json.loads(gallery.read_text(encoding='utf-8'))}
+    scenes = json.loads((folder/'index.json').read_text())
+    if not scenes or not scenes.keys() <= models:
+        raise ValueError('Effects index does not match the MemoLobby gallery.')
+
+    def check_textures(value):
+        if isinstance(value, dict):
+            if 'file' in value:
+                name = value['file']
+                if not re.fullmatch(r'fxtex_[0-9a-f]{24}\.png', name) or not (folder/name).stat().st_size:
+                    raise ValueError(f'Invalid effects texture {name}')
+            for child in value.values():
+                check_textures(child)
+        elif isinstance(value, list):
+            for child in value:
+                check_textures(child)
+
+    for model, name in scenes.items():
+        if not re.fullmatch('[a-z0-9_-]+', model) or name != f'fx_{model}.json':
+            raise ValueError(f'Invalid effects file {name}')
+        data = json.loads((folder/name).read_text())
+        if model not in data['rigs'] or not isinstance(data['systems'], list):
+            raise ValueError(f'Incomplete effects for {model}')
+        for rig, layer in data.get('backgrounds', {}).items():
+            if rig not in data['rigs'] or not re.fullmatch('[a-z0-9_-]+_background', rig) or not layer['pages']:
+                raise ValueError(f'Invalid background rig {rig}')
+            for filename in [rig+'.skel', rig+'.atlas', *(page+'.webp' for page in layer['pages'])]:
+                if not re.fullmatch(r'[a-z0-9_-]+_background[a-z0-9_-]*\.(?:skel|atlas|webp)', filename) or not (folder/filename).stat().st_size:
+                    raise ValueError(f'Invalid background file {filename}')
+        check_textures(data)
+    return scenes
+
+
+def import_memo_effects(project, source, python):
+    gallery = project/'Assets/lobbies/index.json'
+    target = project/'Assets/memo-fx'
+    with tempfile.TemporaryDirectory(dir=project, prefix='.import-') as stage:
+        subprocess.run([python, project/'import/scene_fx.py', gallery], cwd=stage, check=True,
+                       env=dict(os.environ, BA_RESOURCE_ROOT=str(source), PYTHONUNBUFFERED='1'))
+        folder = Path(stage)/'Assets/memo-fx'
+        scenes = verify_memo_effects(folder, gallery)
+        backup = None
+        if target.exists():
+            old = json.loads((target/'index.json').read_text())
+            if old.keys() - scenes.keys():
+                raise ValueError('Effects refresh lost existing scenes. Keeping previous effects.')
+            backup = project/'.backups'/f'memo-fx-{time.time_ns()}'
+            backup.parent.mkdir(exist_ok=True)
+            target.rename(backup)
+        try:
+            folder.rename(target)
+        except OSError:
+            if backup:
+                backup.rename(target)
+            raise
 
 
 def import_assets(project, source, python, node, dotnet, table_key=None):
@@ -47,6 +107,7 @@ def import_assets(project, source, python, node, dotnet, table_key=None):
         run(dotnet, project/'app/StoryViewer.dll', '--memories')
         run(dotnet, project/'app/StoryViewer.dll', '--compile')
         run(python, project/'import/interactions.py')
+        run(python, project/'import/scene_fx.py')
         run(python, project/'tests/verify.py')
     except BaseException:
         print(f'Import did not finish. The active library was preserved. Diagnostic files remain in {stage}', flush=True)

@@ -3,7 +3,7 @@
 // Keep one lobby resident, including while advancing between its captions.
 const lobby = (() => {
   const canvas = document.getElementById('lobby')
-  let renderer, entry, frame, deadline, continues
+  let renderer, entry, frame, deadline, continues, effectsIndex
   const speechTimers = []
 
   function pause() {
@@ -17,18 +17,19 @@ const lobby = (() => {
   function close() {
     pause()
     canvas.hidden = true
+    entry?.fx?.dispose()
     entry?.controller.abort()
     entry = null
   }
 
-  async function loadRig(name, info, signal) {
-    const path = '/lobbies/' + name
+  async function loadRig(name, info, signal, folder = '/lobbies/') {
+    const path = folder + name
     const [atlasFile, binary, images] = await Promise.all([
       fetch(path + '.atlas', { signal }).then((r) => r.text()),
       fetch(path + '.skel', { signal }).then((r) => r.arrayBuffer()),
       Promise.all(info.pages.map(async (page) => {
         const img = new Image()
-        img.src = '/lobbies/' + page + '.webp'
+        img.src = folder + page + '.webp'
         await img.decode()
         return img
       })),
@@ -46,6 +47,9 @@ const lobby = (() => {
     const data = reader.readSkeletonData(new Uint8Array(binary))
     return {
       name,
+      pages: atlas.pages,
+      pma: atlas.pages[0]?.pma ?? false,
+      loops: data.animations.filter((track) => /^BG_Loop_/i.test(track.name)),
       scene: name.endsWith('_scene'),
       skeleton: new spine.Skeleton(data),
       idle: data.findAnimation('Idle_01') || data.findAnimation('Idle'),
@@ -89,21 +93,82 @@ const lobby = (() => {
     return item.ready
   }
 
-  function apply(track, skeleton, time, loop, weight = 1) {
-    track?.apply(skeleton, -1, time, loop, null, weight, spine.MixBlend.replace, spine.MixDirection.mixIn)
+  function apply(track, skeleton, time, loop, weight = 1, last = -1, events = null) {
+    track?.apply(skeleton, last, time, loop, events, weight, spine.MixBlend.replace, spine.MixDirection.mixIn)
+  }
+
+  // Keep the normal pose/gesture clock. Only forward new object-switch events
+  // to the particle systems. Voice cues are still handled by memoControls.
+  function poseMemo(item, rig, dt, clock) {
+    const { skeleton, toggles, previous } = rig
+    const current = previous && new Map()
+    function pose(track, sk, time, loop, weight) {
+      if (!track) return
+      const last = previous.get(track)
+      const events = []
+      apply(track, sk, time, loop, weight, last <= time ? last : -1, events)
+      current.set(track, time)
+      for (const event of events) {
+        const key = event.data.name.toLowerCase()
+        if (key === 'enableobject') toggles.set(event.intValue, { at: clock, track })
+        if (key === 'disableobject') toggles.delete(event.intValue)
+      }
+    }
+    skeleton.setToSetupPose()
+    skeleton.update(dt)
+    const animateTrack = previous ? pose : apply
+    animateTrack(rig.idle, skeleton, item.idleTime, true)
+    for (const track of rig.loops) animateTrack(track, skeleton, item.idleTime, true)
+    if (rig.name === item.model) item.moving = item.interact(skeleton, animateTrack, dt)
+    if (current) {
+      for (const effect of toggles.values()) {
+        if (!current.has(effect.track)) effect.orphan = true
+      }
+      rig.previous = current
+    }
+    skeleton.updateWorldTransform(spine.Physics.update)
+  }
+
+  function disableEffects(item, error) {
+    console.warn('MemoLobby effects unavailable', item.model, error)
+    item.fx?.dispose()
+    item.fx = null
+    for (const rig of item.rigs) {
+      rig.skeleton.scaleX = rig.skeleton.scaleY = 1
+      rig.skeleton.x = rig.skeleton.y = 0
+      if (rig.linear) {
+        for (const { texture } of rig.pages) texture.update(texture.useMipMaps)
+      }
+    }
   }
 
   function draw(item, time, dt) {
     const gl = renderer.context.gl
-    const width = Math.min(1920, Math.round(canvas.clientWidth * devicePixelRatio))
+    const width = Math.max(1, Math.min(1920, Math.round(canvas.clientWidth * devicePixelRatio)))
     if (canvas.width !== width) {
       canvas.width = width
       canvas.height = Math.round(width * 9 / 16)
       gl.viewport(0, 0, width, canvas.height)
     }
+    item.idleTime += dt
+    if (item.fx) {
+      // Enter after the story opening. Ambient particles and lighting keep
+      // running while a talk or gesture plays on top of the idle animation.
+      const clock = 30 + item.idleTime
+      try {
+        item.fx.place(item.named, clock)
+        for (const rig of item.rigs) {
+          if (rig.visible) poseMemo(item, rig, dt, clock)
+        }
+        item.fx.draw(item.named, clock)
+        return
+      } catch (error) {
+        disableEffects(item, error)
+        dt = 0
+      }
+    }
     gl.clear(gl.COLOR_BUFFER_BIT)
     renderer.begin()
-    item.idleTime += dt
     for (const { skeleton, idle, tracks = [], scene, name } of item.rigs) {
       if (scene && !tracks.some((track) => time <= track.duration)) continue
       skeleton.setToSetupPose()
@@ -217,11 +282,36 @@ const lobby = (() => {
       const interval = item.moving ? 1 / 60 : 1 / 30
       if (now === started || dt >= interval - 0.001) {
         previous = now
-        draw(item, Math.min(limit, start + (now - started) / 1000), dt)
+        // Avoid simulating an entire suspended tab's worth of particle steps.
+        draw(item, Math.min(limit, start + (now - started) / 1000), item.fx && dt > 1 ? 1 / 30 : dt)
       }
       frame = requestAnimationFrame(tick)
     }
     tick(started)
+  }
+
+  async function attachEffects(item) {
+    if (!window.WebGL2RenderingContext || !(renderer.context.gl instanceof WebGL2RenderingContext)) return
+    effectsIndex ??= load('memo-fx/index')
+    const file = (await effectsIndex)[item.model]
+    if (!file || item !== entry) return
+    const { loadEffects } = await import('./fx.js')
+    const signal = item.controller.signal
+    const fx = await loadEffects(renderer, item.model, '/memo-fx/' + file, signal)
+    if (item !== entry) return fx.dispose()
+    item.fx = fx
+    const backgrounds = await Promise.all(Object.entries(fx.backgrounds)
+      .map(([name, layer]) => loadRig(name, layer, signal, '/memo-fx/')))
+    if (item !== entry) return
+    item.rigs.unshift(...backgrounds)
+    item.named = Object.fromEntries(item.rigs.map((rig) => [rig.name, rig]))
+    for (const name of fx.switches) {
+      const rig = item.named[name]
+      if (rig) {
+        rig.toggles = new Map()
+        rig.previous = new Map()
+      }
+    }
   }
 
   async function replay(info) {
@@ -230,11 +320,25 @@ const lobby = (() => {
     await ready
     if (item !== entry || item.controller.signal.aborted) return
     const home = item.rigs?.find((rig) => rig.name === info.model)
+    if (home) {
+      try {
+        await attachEffects(item)
+      } catch (error) {
+        if (item !== entry) return
+        effectsIndex = null
+        disableEffects(item, error)
+      }
+      if (item !== entry) return
+    }
     item.interact = memoControls(info, item, home?.skeleton)
     if (home) animate(item, performance.now(), 0, Infinity)
   }
 
-  canvas.addEventListener('webglcontextlost', close)
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault()
+    close()
+    renderer = null
+  })
   return {
     cue, prepare, show, replay, pause, close,
     get continues() { return continues },

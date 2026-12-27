@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,6 +19,53 @@ spec.loader.exec_module(setup)
 
 
 class SetupTests(unittest.TestCase):
+    def test_memo_effects_require_gallery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
+            with self.assertRaisesRegex(ValueError, 'existing MemoLobbies gallery'):
+                setup.main(['--memo-fx-only'])
+
+    def test_memo_effects_refresh_is_isolated_and_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gallery = root/'Assets/lobbies/index.json'
+            gallery.parent.mkdir(parents=True)
+            gallery.write_text('[{"model":"a_home"},{"model":"b_home"}]')
+            other = gallery.with_name('unrelated.txt')
+            other.write_text('leave me here')
+            target = root/'Assets/memo-fx'
+            target.mkdir()
+            old = '{"a_home":"fx_a_home.json"}'
+            (target/'index.json').write_text(old)
+            texture = 'fxtex_' + '1'*24 + '.png'
+
+            def export(command, cwd, **_):
+                self.assertEqual(command[-1], gallery)
+                folder = Path(cwd)/'Assets/memo-fx'
+                folder.mkdir(parents=True)
+                name = model + '_home'
+                filename = 'fx_' + name + '.json'
+                (folder/'index.json').write_text(json.dumps({name: filename}))
+                (folder/filename).write_text(json.dumps({
+                    'rigs': {name: {}}, 'systems': [{'material': {'textures': {'main': {'file': texture}}}}],
+                }))
+                if complete:
+                    (folder/texture).write_bytes(b'fixture')
+
+            with patch.object(importer.subprocess, 'run', side_effect=export):
+                model, complete = 'a', False
+                with self.assertRaises(FileNotFoundError):
+                    importer.import_memo_effects(root, root, sys.executable)
+                model, complete = 'b', True
+                with self.assertRaisesRegex(ValueError, 'lost existing scenes'):
+                    importer.import_memo_effects(root, root, sys.executable)
+                self.assertEqual((target/'index.json').read_text(), old)
+                model = 'a'
+                importer.import_memo_effects(root, root, sys.executable)
+                self.assertTrue((target/texture).is_file())
+                self.assertEqual(next((root/'.backups').glob('memo-fx-*/index.json')).read_text(), old)
+                self.assertEqual(other.read_text(), 'leave me here')
+                self.assertFalse(list(root.glob('.import-*')))
+
     def test_fonts_only_requires_an_existing_library(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(setup, 'ROOT', Path(tmp)):
             with self.assertRaisesRegex(ValueError, 'existing imported story library'):

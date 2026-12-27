@@ -33,6 +33,14 @@ with tempfile.TemporaryDirectory(prefix='story-server-') as folder:
             raise AssertionError('Server did not start')
         with client.open(url+'library.json') as response:
             assert json.load(response) == []
+        with client.open(url+'memo-fx/index.json') as response:
+            assert response.headers.get_content_type() == 'application/json' and json.load(response) == {}
+        (assets/'memo-fx').mkdir()
+        (assets/'memo-fx/index.json').write_text('{"a_home":"fx_a_home.json"}')
+        with client.open(url+'memo-fx/index.json') as response:
+            assert json.load(response) == {'a_home': 'fx_a_home.json'}
+        with client.open(url+'fx.js') as response:
+            assert response.headers.get_content_type() == 'text/javascript'
         with client.open(url+'fonts.css') as response:
             assert response.headers.get_content_type() == 'text/css' and response.read() == b''
         (assets/'fonts').mkdir()

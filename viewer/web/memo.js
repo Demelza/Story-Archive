@@ -88,9 +88,10 @@ function memoControls(info, item, skeleton) {
 
   function point(event) {
     const rect = stage.getBoundingClientRect()
+    const [width, height] = item.fx?.view ?? [3072, 1728]
     return {
-      x: ((event.clientX - rect.left) / rect.width - 0.5) * 3072,
-      y: (0.5 - (event.clientY - rect.top) / rect.height) * 1728,
+      x: ((event.clientX - rect.left) / rect.width - 0.5) * width,
+      y: (0.5 - (event.clientY - rect.top) / rect.height) * height,
     }
   }
 
@@ -191,7 +192,7 @@ function memoControls(info, item, skeleton) {
     const p = point(event)
     pointer.pos = p
     const distance = Math.hypot(p.x - pointer.origin.x, p.y - pointer.origin.y)
-    if (distance * stage.clientWidth / 3072 >= 6) {
+    if (distance * stage.clientWidth / (item.fx?.view[0] ?? 3072) >= 6) {
       pointer.moved = true
       drag()
     }

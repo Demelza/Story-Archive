@@ -26,6 +26,15 @@ To refresh the stories and enable animated Memorial Lobbies on an older installa
 
 To refresh MemoLobbies touch controls for an existing animated library, run `./install.sh --interactions-only "/path/to/BlueArchive"` on Linux or `install.bat --interactions-only "C:\path\to\BlueArchive"` on Windows. This imports each student's drag and release speeds. Older libraries use default speeds until refreshed.
 
+Full installs include the MemoLobbies visual effects. To add them to an existing gallery, stop the server and run the command for your platform with the same game version you imported.
+
+- Linux — `./install.sh --memo-fx-only "/path/to/BlueArchive"`
+- Windows — `install.bat --memo-fx-only "C:\path\to\BlueArchive"`
+
+The installer checks the new effects before replacing `Assets/memo-fx`. It reuses your imported characters and leaves stories, saves and interactions alone. Restart the server and refresh the browser after the update.
+
+The MemoLobbies tab automatically uses WebGL 2 for particles, lighting, flashes, color grading and distortion where the scene calls for them. Bloom requires floating-point render targets. Older libraries and WebGL 1 browsers retain animated playback. Reduced motion still shows a static image. The effects importer and renderer adapt [Moffein’s contribution](https://github.com/Demelza/Story-Archive/pull/2).
+
 To add battle interludes to an existing library from the same game version, run `./install.sh --battles-only "/path/to/BlueArchive"` on Linux or `install.bat --battles-only "C:\path\to\BlueArchive"` on Windows. Full installs include them automatically. Battles advance on their own. Click or press Space to reveal the outcome early, then again to continue. Music and sound effects use the reader's volume settings.
 
 ## Copyright
