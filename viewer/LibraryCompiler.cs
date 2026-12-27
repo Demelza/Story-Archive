@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 using static FlatRow;
 
 sealed record Episode(string Id, string Category, string Book, string Chapter, string Title,
-    long[] Groups, string Art, string Icon = "", string? Kind = null, Battle? Battle = null, string? BannerKey = null);
+    long[] Groups, string Art, string Icon = "", string? Kind = null, Battle? Battle = null, string? BannerKey = null,
+    int EpisodeNumber = 0);
 // Radio: seen over a transmission, drawn blue with moving lines.
 sealed record Actor(string Name, string Club, string Model, bool Radio);
 // Effect: the emote beside a character (action "em"), or what to set off at one (action "fx"), or at X, Y from the middle of the screen if there is no slot.
@@ -340,13 +341,13 @@ sealed class LibraryCompiler
         }
     }
     void Add(string id, string category, string book, string chapter, string title, IEnumerable<long> groups,
-        string art = "", string icon = "", string? kind = null, string? bannerKey = null)
+        string art = "", string icon = "", string? kind = null, string? bannerKey = null, int episodeNumber = 0)
     {
         long[] actual = groups.Where(available.Contains).Distinct().ToArray();
         if (actual.Length == 0) return;
         linked.UnionWith(actual);
         library.Add(new(id, category, Clean(book), Clean(chapter), Clean(Pick(title, titles.GetValueOrDefault(actual[0]), $"Scene {actual[0]}")),
-            actual, art, icon, kind, null, bannerKey));
+            actual, art, icon, kind, null, bannerKey, episodeNumber));
     }
     void Modes()
     {
@@ -380,7 +381,8 @@ sealed class LibraryCompiler
             // The tutorial's in-battle dialogue is separate from the mode replay.
             if (id == 10002) ids = [11002, 11003, 11004, 11006, 11007, 11005, 11008];
             Add($"m{id}", category, book, chapter, Pick(Loc($"{kind}_Episode_Title_{volume}_{ch}_{ep}"),
-                titles.GetValueOrDefault(ids.FirstOrDefault()), $"Episode {ep}"), ids, Cover($"{kind}_Volume_{volume}"), bannerKey: bannerKey);
+                titles.GetValueOrDefault(ids.FirstOrDefault()), $"Episode {ep}"), ids, Cover($"{kind}_Volume_{volume}"),
+                bannerKey: bannerKey, episodeNumber: ep);
         }
         foreach (var r in Rows("EventContentScenario").OrderBy(r => r.Id(2)).ThenBy(r => r.Id(5)))
         {

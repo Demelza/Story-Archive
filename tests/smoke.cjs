@@ -30,6 +30,136 @@ async function smoke() {
     assert.equal(await page.textContent('#books'), 'No custom stories yet.')
     assert.equal(await page.locator('.ep:visible').count(), 0)
     await page.locator('#tabs').getByText('Main Story', { exact: true }).click()
+    assert.deepEqual(await page.locator('#books .act-heading').allTextContents(), ['Act 1', 'Act 1.5', 'Act 2'])
+    const act15Volumes = await page.locator('#books .act-heading').filter({ hasText: 'Act 1.5' }).evaluate((heading) => {
+      let sibling = heading.nextElementSibling
+      const titles = []
+      while (sibling && !sibling.classList.contains('act-heading')) {
+        if (sibling.classList.contains('book')) titles.push(sibling.querySelector('span').textContent.trim())
+        sibling = sibling.nextElementSibling
+      }
+      return titles
+    })
+    const expectedAct15Volumes = await page.evaluate(() =>
+      manualActs[0].entries.map((entry) => episodes.find((episode) => episode.bannerKey === entry.bannerKey)?.book),
+    )
+    assert.equal(act15Volumes.length, 5)
+    assert.ok(expectedAct15Volumes.every((title, i) => title && act15Volumes[i].endsWith(title)))
+    const act1Volumes = await page.locator('#books .act-heading').first().evaluate((heading) => {
+      let sibling = heading.nextElementSibling
+      const titles = []
+      while (sibling && !sibling.classList.contains('act-heading')) {
+        if (sibling.classList.contains('book')) titles.push(sibling.querySelector('span').textContent.trim())
+        sibling = sibling.nextElementSibling
+      }
+      return titles.join('\n')
+    })
+    const fullyAssignedTitles = await page.evaluate(() =>
+      ['act1-volume5', 'act1-volume6'].map(
+        (key) => episodes.find((episode) => episode.bannerKey === key)?.book,
+      ),
+    )
+    assert.ok(fullyAssignedTitles.every((title) => title && !act1Volumes.includes(title)))
+    await page.locator('#books .act-heading').filter({ hasText: 'Act 1.5' }).evaluate((heading) => {
+      heading.nextElementSibling.click()
+    })
+    assert.equal(await page.locator('#chapter option').count(), 1)
+    assert.match(await page.locator('#chapter').inputValue(), /^Chapter 2(?:\s|$)/)
+    const act1Volume4 = await page.evaluate(() => episodes.find((episode) => episode.bannerKey === 'act1-volume4')?.book)
+    assert.ok(act1Volume4)
+    await page.locator('#books .act-heading').first().evaluate((heading, title) => {
+      let sibling = heading.nextElementSibling
+      while (sibling && !sibling.classList.contains('act-heading')) {
+        if (sibling.classList.contains('book') && sibling.textContent.includes(title)) {
+          sibling.click()
+          return
+        }
+        sibling = sibling.nextElementSibling
+      }
+    }, act1Volume4)
+    assert.equal(await page.locator('#chapter option').evaluateAll((options) =>
+      options.some((option) => /^Chapter 2(?:\s|$)/.test(option.value)),
+    ), false)
+    const exBook = await page.evaluate(() =>
+      episodes.find((episode) => episode.bannerKey === 'special-operation-act1-volume1')?.book,
+    )
+    assert.ok(exBook)
+    const act1Order = await page.locator('#books .act-heading').first().evaluate((heading) => {
+      let sibling = heading.nextElementSibling
+      const titles = []
+      while (sibling && !sibling.classList.contains('act-heading')) {
+        if (sibling.classList.contains('book')) titles.push(sibling.querySelector('span').textContent.trim())
+        sibling = sibling.nextElementSibling
+      }
+      return titles
+    })
+    const act1Volume2 = await page.evaluate(() => episodes.find((episode) => episode.bannerKey === 'act1-volume2')?.book)
+    assert.ok(act1Volume2)
+    assert.ok(act1Order.findIndex((title) => title.includes(exBook)) === act1Order.findIndex((title) => title.includes(act1Volume2)) + 1)
+    const act1ExEpisodeCount = await page.evaluate(() =>
+      episodes.filter((episode) =>
+        episode.bannerKey === 'special-operation-act1-volume1' &&
+        episode.chapter.startsWith('Chapter 1') &&
+        episode.episodeNumber >= 1 &&
+        episode.episodeNumber <= 12,
+      ).length,
+    )
+    assert.equal(act1ExEpisodeCount, 12)
+    await page.locator('#books .act-heading').first().evaluate((heading, title) => {
+      let sibling = heading.nextElementSibling
+      while (sibling && !sibling.classList.contains('act-heading')) {
+        if (sibling.classList.contains('book') && sibling.textContent.includes(title)) {
+          sibling.click()
+          return
+        }
+        sibling = sibling.nextElementSibling
+      }
+    }, exBook)
+    const act1ExChapter1 = await page.locator('#chapter option').evaluateAll((options) =>
+      options.find((option) => /^Chapter 1(?:\s|$)/.test(option.value))?.value,
+    )
+    assert.ok(act1ExChapter1)
+    await page.selectOption('#chapter', act1ExChapter1)
+    assert.equal(await page.locator('#episodes .ep').count(), 12)
+    const act15ExBook = await page.evaluate(() =>
+      episodes.find((episode) => episode.bannerKey === 'special-operation-act1-volume1')?.book,
+    )
+    await page.locator('#books .act-heading').filter({ hasText: 'Act 1.5' }).evaluate((heading, title) => {
+      let sibling = heading.nextElementSibling
+      while (sibling && !sibling.classList.contains('act-heading')) {
+        if (sibling.classList.contains('book') && sibling.textContent.includes(title)) {
+          sibling.click()
+          return
+        }
+        sibling = sibling.nextElementSibling
+      }
+    }, act15ExBook)
+    const act15ExChapter1 = await page.locator('#chapter option').evaluateAll((options) =>
+      options.find((option) => /^Chapter 1(?:\s|$)/.test(option.value))?.value,
+    )
+    const expectedAct15ExCount = await page.evaluate(() =>
+      episodes.filter((episode) =>
+        episode.bannerKey === 'special-operation-act1-volume1' &&
+        episode.chapter.startsWith('Chapter 1') &&
+        episode.episodeNumber > 12,
+      ).length,
+    )
+    assert.ok(act15ExChapter1)
+    assert.ok(expectedAct15ExCount > 0)
+    await page.selectOption('#chapter', act15ExChapter1)
+    assert.equal(await page.locator('#episodes .ep').count(), expectedAct15ExCount)
+    const expectedAct15EpisodeNumbers = await page.evaluate(() =>
+      episodes
+        .filter((episode) =>
+          episode.bannerKey === 'special-operation-act1-volume1' &&
+          episode.chapter.startsWith('Chapter 1') &&
+          episode.episodeNumber > 12,
+        )
+        .map((episode) => String(episode.episodeNumber).padStart(2, '0')),
+    )
+    assert.deepEqual(await page.locator('#episodes .ep b').allTextContents(), expectedAct15EpisodeNumbers)
+    assert.equal(expectedAct15EpisodeNumbers[0], '13')
+    await page.locator('#books button').filter({ hasText: '1. Foreclosure Task Force' }).first().click()
     assert.deepEqual(
       await page.evaluate(() => [
         Object.hasOwn(art, 'act1-prologue'),
@@ -37,7 +167,7 @@ async function smoke() {
       ]),
       [true, true],
     )
-    assert.deepEqual(await page.locator('#books .act-heading').allTextContents(), ['Act 1', 'Act 2'])
+    assert.deepEqual(await page.locator('#books .act-heading').allTextContents(), ['Act 1', 'Act 1.5', 'Act 2'])
     assert.equal(
       await page.locator('#books .book > span').evaluateAll((titles) =>
         titles.some((title) => /^Act \d+ · /.test(title.textContent.trim())),

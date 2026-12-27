@@ -91,9 +91,10 @@ const button = (text, action, cls) => {
   b.onclick = action
   return b
 }
-function image(path, cls) {
+function image(path, cls, onError) {
   let img = element('img', '', cls)
   img.alt = ''
+  if (onError) img.addEventListener('error', onError, { once: true })
   img.src = '/' + path
   return img
 }
@@ -245,6 +246,23 @@ const actNumber = (episode) => {
 }
 const shelfId = (episode) => `${episode.category}|${actNumber(episode) || ''}|${episode.book}`
 const volumeTitle = (book) => book.replace(/^Act \d+ · /, '')
+// Manually curated Act 1.5 list. Omit chapters to include every chapter in that volume.
+const manualActs = [
+  {
+    act: 1.5,
+    entries: [
+      { bannerKey: 'act1-volume4', chapters: ['2'] },
+      { bannerKey: 'act1-volume5' },
+      { bannerKey: 'act1-volume1', chapters: ['3'] },
+      { bannerKey: 'act1-volume6' },
+      {
+        bannerKey: 'special-operation-act1-volume1',
+        excludeEpisodes: { chapter: '1', from: 1, through: 12 },
+        placeAct1After: 'act1-volume2',
+      },
+    ],
+  },
+]
 const art = {
   'act1-volume1': ['bg_cs_pv_24', ''],
   'act1-volume2': ['bg_gamedevroom', ''],
@@ -360,6 +378,42 @@ async function renderLibrary(scroll = false) {
       : e.category === cat,
   )
   const shelves = Map.groupBy(all, shelfId)
+  if (!q && cat === 'Main Story') {
+    const remaining = new Map(shelves)
+    for (const section of manualActs) {
+      for (const entry of section.entries) {
+        const source = [...remaining.values()]
+          .flat()
+          .filter((episode) => episode.bannerKey === entry.bannerKey)
+        if (!source.length) continue
+        const items = source.filter((episode) => {
+          const chapter = episode.chapter.match(/^Chapter (\d+)/)?.[1]
+          if (entry.chapters && !entry.chapters.includes(chapter)) return false
+          const excluded = entry.excludeEpisodes
+          return !(
+            excluded &&
+            chapter === excluded.chapter &&
+            episode.episodeNumber >= (excluded.from ?? 1) &&
+            episode.episodeNumber <= excluded.through
+          )
+        })
+        if (!items.length) continue
+        const assigned = new Set(items.map((episode) => episode.id))
+        for (const [id, group] of remaining) {
+          if (!group.some((episode) => assigned.has(episode.id))) continue
+          const rest = group.filter((episode) => !assigned.has(episode.id))
+          if (rest.length) {
+            remaining.set(id, rest)
+            shelves.set(id, rest)
+          } else {
+            remaining.delete(id)
+            shelves.delete(id)
+          }
+        }
+        shelves.set(`${cat}|${section.act}|${items[0].book}`, items)
+      }
+    }
+  }
   let key = `${cat}|${selection.act ?? (cat === 'Main Story' ? 1 : '')}|${selection.book}`
   if (!shelves.has(key)) key = shelves.keys().next().value
   const side = $('books')
@@ -375,7 +429,7 @@ async function renderLibrary(scroll = false) {
     first = group[0]
   selection.category = first.category
   selection.book = first.book
-  selection.act = actNumber(first)
+  selection.act = Number(key.split('|')[1]) || actNumber(first)
   const chapters = distinct(group.map((e) => e.chapter))
   if (first.category === 'MomoTalk') {
     if (!['Messages', 'Relationship Stories'].includes(selection.chapter)) selection.chapter = 'Messages'
@@ -384,11 +438,28 @@ async function renderLibrary(scroll = false) {
   const shelfEntries = [...shelves]
   if (cat === 'Main Story')
     shelfEntries.sort(([a], [b]) => Number(a.split('|')[1] || 99) - Number(b.split('|')[1] || 99))
+  if (cat === 'Main Story') {
+    for (const entry of manualActs.flatMap((section) => section.entries)) {
+      if (!entry.placeAct1After) continue
+      const moving = shelfEntries.findIndex(
+        ([id, items]) => Number(id.split('|')[1]) === 1 && items.some((episode) => episode.bannerKey === entry.bannerKey),
+      )
+      const anchor = shelfEntries.findIndex(
+        ([id, items]) => Number(id.split('|')[1]) === 1 && items.some((episode) => episode.bannerKey === entry.placeAct1After),
+      )
+      if (moving < 0 || anchor < 0 || moving === anchor + 1) continue
+      const [volume] = shelfEntries.splice(moving, 1)
+      const newAnchor = shelfEntries.findIndex(
+        ([id, items]) => Number(id.split('|')[1]) === 1 && items.some((episode) => episode.bannerKey === entry.placeAct1After),
+      )
+      shelfEntries.splice(newAnchor + 1, 0, volume)
+    }
+  }
   let shownAct = null
   for (const [id, items] of shelfEntries) {
     const e = items[0],
-      student = e.category === 'MomoTalk'
-    const act = cat === 'Main Story' ? actNumber(e) : null
+      student = e.category === 'MomoTalk',
+      act = cat === 'Main Story' ? Number(id.split('|')[1]) || actNumber(e) : null
     if (act && act !== shownAct) {
       side.append(element('div', `Act ${act}`, 'act-heading'))
       shownAct = act
@@ -396,13 +467,31 @@ async function renderLibrary(scroll = false) {
     const b = button(
       '',
       () => {
-        selection = { category: e.category, book: e.book, act: actNumber(e) }
+        selection = { category: e.category, book: e.book, act }
         renderLibrary()
       },
       'book' + (id === key ? ' selected' : '') + (student ? ' student' : ''),
     )
-    const thumb = e.art || e.icon
-    const pic = thumb ? image('covers/' + thumb) : element('div', e.book[0], 'placeholder')
+    const specialOperationEx = items.some(
+      (episode) => episode.bannerKey === 'special-operation-act1-volume1',
+    )
+    const shelfAct = id.split('|')[1]
+    const isAct1Ex = specialOperationEx && shelfAct === '1'
+    const isAct15Ex = specialOperationEx && shelfAct === '1.5'
+    const thumb = isAct1Ex
+      ? 'event_image_701.webp'
+      : isAct15Ex
+        ? 'specialoperation_volume_1.webp'
+        : e.art || e.icon
+    const pic = thumb
+      ? image(
+          'covers/' + thumb,
+          null,
+          isAct1Ex
+            ? () => console.error('Act 1 EX volume-list cover failed to load: /covers/event_image_701.webp')
+            : undefined,
+        )
+      : element('div', e.book[0], 'placeholder')
     pic.loading = 'lazy'
     const title = element('span', volumeTitle(e.book))
     if (!student || q)
@@ -448,8 +537,13 @@ function showEpisodes(group, q) {
       const el = button('', () => start(e), 'ep')
       const name = element('span', e.title)
       if (progress?.at > 0 && !progress.done) name.prepend(element('small', 'IN PROGRESS'))
+      const number =
+        !q && selection.act === 1.5 && e.bannerKey === 'special-operation-act1-volume1' &&
+        /^Chapter 1(?:\s|$)/.test(e.chapter)
+          ? e.episodeNumber
+          : i + 1
       el.append(
-        element('b', q ? '›' : String(i + 1).padStart(2, '0')),
+        element('b', q ? '›' : String(number).padStart(2, '0')),
         name,
         element('em', progress?.done ? '✓' : '▶'),
       )
