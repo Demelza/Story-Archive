@@ -57,7 +57,40 @@ async function test() {
     await page.evaluate(async () => show(await load('scenes/51245'), 70))
     assert.ok(await page.evaluate(() => voice.paused && !speech.pending))
     await language('jp')
-    await page.evaluate(() => { auto = true; return render() })
+    // Both lines share a recording with the next caption. The 40 ms cue
+    // expires during typing, and the name label has a zero-length cue.
+    for (const [group, index, speed] of [[10052195, 285, 10], [51245, 96, 0]]) {
+      await page.evaluate(async ([group, index, speed]) => {
+        prefs.speed = speed
+        auto = true
+        const rows = await load('scenes/' + group)
+        const line = $('line')
+        let complete
+        window.held = null
+        const observer = new MutationObserver(() => {
+          if (line.textContent === rows[index].text) complete = performance.now()
+          else if (complete) {
+            observer.disconnect()
+            window.held = performance.now() - complete
+          }
+        })
+        observer.observe(line, { childList: true })
+        await show(rows, index)
+      }, [group, index, speed])
+      await page.waitForFunction(() => window.held !== null)
+      const held = await page.evaluate(() => window.held)
+      assert.ok(held >= 1400, `Auto held ${group}/${index} for only ${held} ms after typing`)
+    }
+    await page.evaluate(async () => {
+      auto = false
+      await show(await load('scenes/10052195'), 285)
+    })
+    await page.waitForTimeout(1600)
+    assert.equal(await page.evaluate(() => state.at), 285, 'Manual mode should wait for input')
+    await page.evaluate(async () => {
+      auto = true
+      await show(await load('scenes/51245'), 70)
+    })
     await page.waitForFunction(() => voice.src.endsWith('jp_main_51000_004.ogg') && voice.readyState >= 2)
     assert.equal(await page.evaluate(() => state.at), 70)
     assert.equal(await page.evaluate(() => plays.filter(p => p.path.includes('51000_003')).length), 1)

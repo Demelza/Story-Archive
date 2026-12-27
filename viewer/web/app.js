@@ -747,14 +747,18 @@ function schedule() {
     }, s.wait)
   } else if (!s.text || auto) {
     const captionDelay = speech.delay(s)
-    const delay = s.text ? Math.max(1450, display(s.text).length * 27)
-      : state.pan || s.sound || s.emoteSound ? s.wait : Math.min(s.wait, 2000)
+    // Voice and animation clocks start before typing. Even if their cue
+    // has passed, give the reader the full Auto interval for the finished line.
+    const mediaDelay = lobby.delay ?? captionDelay
+    const delay = s.text
+      ? Math.max(1450, display(s.text).length * 27, mediaDelay ?? 0)
+      : mediaDelay ?? (state.pan || s.sound || s.emoteSound ? s.wait : Math.min(s.wait, 2000))
     function ready() {
       if (speech.pending) timer = setTimeout(ready, 100)
       else if (voice.paused || voice.ended || lobby.continues || captionDelay != null) next()
       else voice.onended = voice.onerror = next
     }
-    timer = setTimeout(ready, lobby.delay ?? captionDelay ?? delay)
+    timer = setTimeout(ready, delay)
   }
 }
 let preloadController
