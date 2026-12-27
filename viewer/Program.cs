@@ -35,6 +35,11 @@ if (args.Contains("--memories"))
     });
     return;
 }
+if (args.Contains("--battles"))
+{
+    BattleIndex.Refresh();
+    return;
+}
 if (args.Contains("--compile"))
 {
     new LibraryCompiler().Compile();
@@ -142,8 +147,9 @@ async Task Serve(HttpContext ctx)
             if (!File.Exists(file)) return;
         }
         else if (Regex.IsMatch(path, @"^/fonts/[a-zA-Z0-9_-]+\.ttf$")) file = Path.Join(assets, path);
+        else if (Regex.IsMatch(path, @"^/lobbies/[a-z0-9_-]+\.(?:json|atlas|skel|webp)$")) file = Path.Join(assets, path);
         else if (Regex.IsMatch(path, @"^/(?:index\.html|style\.css|[a-z]+\.js)$")) file = Path.Join(web, path);
-        else if (Regex.IsMatch(path, @"^/(?:library\.json|(?:scenes|images|music|effects|kr|jp|covers|video)/[^/]+\.(?:json|webp|jpg|png|ogg|wav|mp4))$"))
+        else if (Regex.IsMatch(path, @"^/(?:library\.json|(?:scenes|images|music|effects|kr|jp|covers|video|live)/[^/]+\.(?:json|webp|jpg|png|ogg|wav|mp4)|live/[^/]+\.(?:skel|atlas))$"))
         {
             var relative = Uri.UnescapeDataString(path[1..]);
             if (relative.Contains("..") || relative.Count(c => c == '/') > 1) { response.StatusCode = 400; return; }
@@ -163,6 +169,8 @@ async Task Serve(HttpContext ctx)
             ".ogg" => "audio/ogg",
             ".mp4" => "video/mp4",
             ".ttf" => "font/ttf",
+            ".atlas" => "text/plain; charset=utf-8",
+            ".skel" => "application/octet-stream",
             _ => "application/json"
         };
         await using var stream = File.OpenRead(file);

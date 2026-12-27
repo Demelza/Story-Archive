@@ -83,7 +83,9 @@ header,
 .pink,
 #chapters,
 #controls,
-#controls > div {
+#controls > div,
+#memoBar,
+#memoBar > div {
   display: flex;
   align-items: center;
 }
@@ -135,6 +137,7 @@ input {
   outline: none;
 }
 nav,
+#memo,
 #shelves {
   width: min(92vw, 1480px);
   margin: 0 auto;
@@ -281,6 +284,8 @@ nav .selected {
   position: absolute;
   top: -41%;
   height: 280%;
+  aspect-ratio: 16 / 13;
+  object-fit: cover; /* Some characters' pictures are wider. */
   right: -11%;
   pointer-events: none;
 }
@@ -367,6 +372,104 @@ select {
 .story-entry:hover {
   background: #fef9dd;
 }
+#memo {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 3vh;
+}
+.memo-help {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  background: #f7fdffed;
+  border-left: 5px solid var(--blue);
+  border-radius: 5px;
+  padding: 12px 16px;
+  margin: 0 4px 12px;
+  font-size: clamp(12px, 1vw, 15px);
+}
+.memo-help span:last-child {
+  margin-left: auto;
+  font-weight: bold;
+}
+.memo-help kbd {
+  background: var(--ink);
+  color: white;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+#memoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 255px), 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 16px;
+  overflow: auto;
+  padding: 4px 10px 10px 4px;
+}
+.memo-card {
+  overflow: hidden;
+  text-align: left;
+  padding: 0;
+  position: relative;
+}
+.memo-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #d3ebfa;
+}
+.memo-card strong {
+  display: block;
+  border-top: 3px solid var(--blue);
+  padding: 12px 14px;
+}
+.memo-card small {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  border-radius: 4px;
+  padding: 5px 8px;
+  background: var(--gold);
+  font-size: 12px;
+}
+.memo-card:hover {
+  filter: none;
+  box-shadow: 0 0 0 3px var(--blue), var(--shade);
+}
+#memoGrid p {
+  grid-column: 1 / -1;
+  background: white;
+  border-radius: 5px;
+  padding: 20px;
+}
+#stage.memo {
+  touch-action: none;
+  cursor: default;
+}
+#stage.memo > :not(#scenery, #live, #captions, #memoBar),
+#stage:not(.memo) > #memoBar,
+#stage.memo.textless > #captions {
+  display: none;
+}
+/* Keeps its place, so that a click near it can bring it back. */
+#memoBar.away {
+  visibility: hidden;
+}
+#stage.memo > #scenery {
+  pointer-events: none;
+}
+/* Wherever the camera of the last story had left it. */
+#stage.memo #background {
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  transform: none !important;
+}
 #reader {
   display: grid;
   place-items: center;
@@ -389,7 +492,8 @@ select {
   cursor: pointer;
   background: black;
 }
-#background,
+#scenery,
+#live,
 #cast,
 #film {
   position: absolute;
@@ -404,44 +508,57 @@ select {
 }
 #cast img {
   position: absolute;
-  height: 115.556%;
-  top: -9%;
+  /* From the game's own screen, 2960 units wide: scale 1.11, feet 880 units below the middle. The art is 1664 high. */
+  height: 111.044%;
+  top: -8.139%;
   translate: -50% 0;
-  transition:
-    left 0.25s,
-    filter 0.23s;
+  /* The character's place, halfway up the screen. */
+  transform-origin: calc(50% + 1.116cqw) 52.356%;
+  /* The game's own move from place to place, slowing down evenly. */
+  transition: left 0.6s cubic-bezier(0.3333, 0.6667, 0.6667, 1);
   pointer-events: none;
 }
 #cast .dim {
-  filter: brightness(0.59);
+  /* Measured from recordings: 170 of 255. */
+  filter: brightness(0.6667);
 }
 #cast .black {
   filter: brightness(0);
 }
+/* White silhouettes stay white whoever speaks. */
+#cast .white {
+  filter: brightness(0) invert(1) url('#linear');
+}
+/* Drawn by weather.js instead, once it runs. */
+#cast.airing .radio {
+  visibility: hidden;
+}
+/* 1.4 times as large about the character's place and 195 units down, which is the same as growing from this point. */
 #cast .closeup {
-  scale: 1.13;
-  transform-origin: 50% 30%;
+  scale: 1.4;
+  transform-origin: calc(50% + 1.116cqw) 25.99%;
 }
-.greeting,
-.jump,
-.hophop {
-  animation: hop 0.32s ease;
+/* Beside the characters' heads, see emotes.js. */
+#emotes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
-.hophop {
-  animation-iteration-count: 2;
+#emotes div {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  transition: left 0.6s cubic-bezier(0.3333, 0.6667, 0.6667, 1);
 }
-.shake,
-.stiff {
-  animation: shake 0.12s 3;
+#emotes img {
+  position: absolute;
+  max-width: none;
 }
 @keyframes hop {
   50% {
     transform: translateY(-3%);
-  }
-}
-@keyframes shake {
-  50% {
-    transform: translateX(1%);
   }
 }
 @keyframes appear {
@@ -458,7 +575,45 @@ select {
   max-width: 75%;
   filter: drop-shadow(0 3px 12px #20354a66);
 }
-#controls {
+#battle {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: black;
+  text-align: center;
+  font-size: 2.45cqw;
+  line-height: 1.4;
+}
+#battleText {
+  position: absolute;
+  top: 44%;
+  width: 100%;
+  padding: 0 8%;
+  transform: translateY(-50%);
+  text-wrap: balance;
+}
+#battleResult {
+  position: absolute;
+  top: 54%;
+  width: 100%;
+  font-size: 4.3cqw;
+  font-weight: bold;
+}
+#battleResult:not(:empty) {
+  animation: reveal-result 0.26s ease-out;
+}
+#battleResult img {
+  width: 21cqw;
+  height: auto;
+}
+@keyframes reveal-result {
+  from {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+#controls,
+#memoBar {
   position: absolute;
   top: 3%;
   left: 2%;
@@ -467,10 +622,12 @@ select {
   pointer-events: none;
   z-index: 5;
 }
-#controls > div {
+#controls > div,
+#memoBar > div {
   gap: 0.65cqw;
 }
-#controls button {
+#controls button,
+#memoBar button {
   pointer-events: auto;
   font:
     bold 1.25cqw 'Archive Story',
@@ -484,10 +641,12 @@ select {
   transform: skew(-8deg);
 }
 #controls .settings,
-#controls #hide {
+#controls #hide,
+#memoBar #memoHide {
   font-size: 1.85cqw;
 }
-#controls #auto.on {
+#controls #auto.on,
+#memoBar [aria-pressed='true'] {
   background: var(--gold);
 }
 #dialogue {
@@ -856,6 +1015,11 @@ dialog::backdrop {
   }
 }
 @media (max-height: 500px) {
+  .memo-help {
+    gap: 4px 12px;
+    margin-bottom: 5px;
+    padding: 6px 10px;
+  }
   #hero {
     display: none;
   }
@@ -882,4 +1046,95 @@ dialog::backdrop {
   padding: 1.4cqw;
   background: #112946d9;
   border-radius: 6px;
+}
+/* Timed subtitles sit directly on the animation, with no backdrop. */
+#captions p.middle {
+  right: auto;
+  width: max-content;
+  max-width: 94%;
+  translate: -50% calc(-50% - 0.155em);
+  text-align: center;
+}
+#captions p.right {
+  left: 3%;
+  translate: 0 -0.198em;
+  text-align: right;
+}
+#captions .smooth,
+#dialogue.smooth #line {
+  animation: surface 1.8s ease-in-out both;
+}
+@keyframes surface {
+  from {
+    opacity: 0;
+  }
+}
+#captions p {
+  position: absolute;
+  right: 3%;
+  /* Letters sit a little higher in their line than in a browser. Measured from recordings. */
+  translate: -0.15cqw -0.198em;
+  line-height: 1.285;
+  white-space: pre-wrap;
+  pointer-events: none;
+  text-shadow:
+    0 0 var(--story-outline) #000,
+    0 0 var(--story-outline) #000,
+    0 var(--story-outline) var(--story-outline) #000;
+}
+/* The picture itself, larger than the stage and moved about by the camera (see aim). */
+#background,
+#former div {
+  position: absolute;
+  inset: 0;
+  background: center/cover;
+}
+/* The picture that is melting away. */
+#former {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+/* Rain, dust and the like, before the characters and before the dialogue. */
+#weather,
+#downpour,
+#glare,
+#tint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#downpour,
+#glare,
+#tint {
+  z-index: 3;
+}
+/* Light can only be added to what lies below, so the text stays readable. */
+#glare {
+  mix-blend-mode: screen;
+}
+#tint {
+  mix-blend-mode: multiply;
+}
+/* Fades cover everything but the controls. */
+#veil {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+/* 5000 of the units of which the screen is 2973 wide. */
+#veil.sheet {
+  inset: 0 -34.09%;
+}
+#flash {
+  position: absolute;
+  inset: 0;
+  background: white;
+  opacity: 0;
+  pointer-events: none;
 }

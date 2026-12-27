@@ -158,14 +158,23 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--skip-import', action='store_true', help='Set up tools and rebuild the application only')
     mode.add_argument('--fonts-only', action='store_true', help='Import the story fonts and rebuild, keeping the existing library')
+    mode.add_argument('--interactions-only', action='store_true', help='Add MemoLobbies to an existing animated lobby import')
+    mode.add_argument('--battles-only', action='store_true', help='Add battle interludes to an existing library')
+    mode.add_argument('--live2d-only', action='store_true', help='Import the animated scenes and rebuild, keeping the existing library')
     parser.add_argument('--table-key', help='Override the table format key for another compatible game build')
     args = parser.parse_args(argv)
     if platform.system() not in ('Windows', 'Linux') or platform.machine().lower() not in ('x86_64', 'amd64'):
         raise RuntimeError('This installer currently supports Windows x64 and Linux x64.')
-    from importer import locate_resource, import_assets
+    from importer import locate_resource, import_assets, import_live2d
+    if args.live2d_only and not (ROOT/'Assets/library.json').is_file():
+        raise ValueError('--live2d-only requires an existing imported story library. Run the normal installer first.')
     source = None
     if args.fonts_only and not (ROOT/'Assets/library.json').is_file():
         raise ValueError('--fonts-only requires an existing imported story library. Run the normal installer first.')
+    if args.interactions_only and not (ROOT/'Assets/live/index.json').is_file():
+        raise ValueError('--interactions-only requires animated lobby assets. Run the normal installer first.')
+    if args.battles_only and not (ROOT/'Assets/library.json').is_file():
+        raise ValueError('--battles-only requires an existing imported story library. Run the normal installer first.')
     if not args.skip_import:
         game = args.game or (str(ROOT/'BlueArchive') if (ROOT/'BlueArchive').exists() else
                              input('Path to your Blue Archive Global PC installation: ').strip().strip('"'))
@@ -195,6 +204,8 @@ def main(argv=None):
     run([node, npm, 'ci', '--prefix', ROOT/'import', '--no-audit', '--no-fund'])
     staged = Path(tempfile.mkdtemp(dir=ROOT, prefix='.publish-'))
     run([dotnet, 'publish', ROOT/'viewer', '-c', 'Release', '--no-self-contained', '-o', staged])
+    if not (staged/'web/spine.js').is_file() or not (staged/'Spine-LICENSE.txt').is_file():
+        raise RuntimeError('The build did not include the Spine WebGL runtime and its license.')
     native = next(staged.glob(f'runtimes/{RID}/native/*webp.*'), None)
     if native is None:
         raise RuntimeError('The build did not include the native WebP runtime.')
@@ -208,8 +219,17 @@ def main(argv=None):
     replace_app(staged)
     (ROOT/'.setup-state.json').write_text(json.dumps({'platform':RID, 'dotnet':str(dotnet), 'python':str(python), 'node':str(node)}, indent=2)+'\n')
     if source:
-        if args.fonts_only:
-            run([python, ROOT/'import/fonts.py'], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
+        if args.battles_only:
+            env = dict(os.environ, BA_RESOURCE_ROOT=str(source))
+            if args.table_key:
+                env['BA_TABLE_KEY'] = args.table_key
+            run([python, ROOT/'import/battles.py', '--tables'], cwd=ROOT, env=env)
+            run([dotnet, ROOT/'app/StoryViewer.dll', '--battles'], cwd=ROOT)
+        elif args.fonts_only or args.interactions_only:
+            script = 'fonts.py' if args.fonts_only else 'interactions.py'
+            run([python, ROOT/'import'/script], cwd=ROOT, env=dict(os.environ, BA_RESOURCE_ROOT=str(source)))
+        elif args.live2d_only:
+            import_live2d(ROOT, source, python, node, dotnet, args.table_key)
         else:
             import_assets(ROOT, source, python, node, dotnet, args.table_key)
     print('Setup complete. Start with '+('run.bat' if WINDOWS else './run.sh'), flush=True)

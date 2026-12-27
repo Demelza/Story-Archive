@@ -7,6 +7,13 @@
     <link rel="icon" href="/covers/npc_portrait_arona.webp" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="/fonts.css" />
+    <script defer src="spine.js"></script>
+    <script defer src="memo.js"></script>
+    <script defer src="fx.js"></script>
+    <script defer src="live.js"></script>
+    <script defer src="weather.js"></script>
+    <script defer src="emotes.js"></script>
+    <script defer src="motions.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -41,6 +48,14 @@
         </div>
       </header>
       <nav id="tabs"></nav>
+      <section id="memo" hidden aria-label="Memorial Lobbies">
+        <div class="memo-help">
+          <strong id="memoCount"></strong>
+          <span>Tap to skip the opening. Tap the student to talk. Hold or stroke their head to pat. Drag elsewhere to guide their gaze.</span>
+          <span>Tap near the top corners for buttons. Exit with <kbd>Esc</kbd> or Back</span>
+        </div>
+        <div id="memoGrid"></div>
+      </section>
       <section id="shelves">
         <aside id="books"></aside>
         <article id="details">
@@ -75,9 +90,22 @@
     </main>
     <main id="reader" hidden>
       <section id="stage">
-        <div id="background"></div>
+        <div id="scenery"><div id="background"></div></div>
+        <canvas id="live" hidden></canvas>
+        <div id="flash"></div>
+        <div id="former"><div></div></div>
+        <!-- For white silhouettes: how opaque they are, in the linear light in which the game mixes colours. app.js adapts
+             it to the picture behind them. -->
+        <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+          <filter id="linear" color-interpolation-filters="sRGB">
+            <feComponentTransfer><feFuncA type="identity" /></feComponentTransfer>
+          </filter>
+        </svg>
         <div id="cast"></div>
+        <canvas id="weather" hidden></canvas>
+        <div id="emotes"></div>
         <img id="popup" hidden alt="" />
+        <div id="captions"></div>
         <video id="film" playsinline hidden></video>
         <div id="location" hidden></div>
         <div id="dialogue">
@@ -86,6 +114,14 @@
           <i></i>
         </div>
         <div id="choices" hidden></div>
+        <div id="battle" hidden aria-live="polite">
+          <p id="battleText"></p>
+          <div id="battleResult"></div>
+        </div>
+        <canvas id="downpour" hidden></canvas>
+        <canvas id="glare" hidden></canvas>
+        <canvas id="tint" hidden></canvas>
+        <div id="veil"></div>
         <div id="controls">
           <button id="exit">‹ Library</button>
           <div>
@@ -95,6 +131,13 @@
           </div>
         </div>
         <progress id="progress"></progress>
+        <div id="memoBar">
+          <button id="memoExit">‹ MemoLobbies</button>
+          <div>
+            <button id="memoText" title="Toggle subtitles">Text</button
+            ><button id="memoHide" title="Hide buttons. Click near them to bring them back.">−</button>
+          </div>
+        </div>
       </section>
     </main>
     <dialog id="modal">

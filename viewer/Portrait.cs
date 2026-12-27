@@ -54,8 +54,13 @@ sealed class Portrait(string folder, bool still = false)
             }
             if (!rig.Poses.ContainsKey(expression)) expression = rig.Poses.ContainsKey("01") ? "01" : "default";
             int height = still ? 864 : SelectHeight(requestedHeight);
-            int width = still ? 1536 : height * 16 / 13;
             float scale = still ? .5f : height / 1664f;
+            // Some characters reach far to the side, for instance with a weapon. Nothing past 2200 is ever on the screen.
+            float reach = 1024;
+            if (!still)
+                foreach (int i in rig.Poses[expression])
+                    for (int x = 0; x < rig.Layers[i].Xy.Length; x += 2) reach = Math.Max(reach, Math.Abs(rig.Layers[i].Xy[x]));
+            int width = still ? 1536 : 2 * (int)MathF.Round(Math.Min(reach, 2200) * scale);
             var key = model + "/" + expression + "/" + height;
             if (cache.TryGetValue(key, out var result)) return result;
             var pixels = new byte[width * height * 4];

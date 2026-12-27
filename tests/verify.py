@@ -1,5 +1,5 @@
 """Verify every reference using only the offline library, without the game."""
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import sys
@@ -24,10 +24,16 @@ if (assets/'fonts/story.css').is_file():
         assert (assets/'fonts'/(name+'.ttf')).read_bytes()[:4] in (b'\x00\x01\x00\x00', b'OTTO', b'true')
 scenes=set()
 actors=set()
+lobbies=defaultdict(set)
 lines=messages=0
 for e in episodes:
     for key in ('icon','art'):
         require('covers',e[key])
+    if battle := e.get('battle'):
+        assert 0 <= battle.get('boundary',0) <= len(e['groups']),e['id']
+        assert e['category'] in ('Main Story','Events'),e['id']
+        for key,folder in [('sound','effects'),('badge','images'),('music','music')]:
+            require(folder,battle.get(key))
     if e.get('kind')=='chat' or (e['id'].startswith('t') and not e['groups']):
         rows=read('scenes/'+e['id']+'.json')
         messages+=len(rows)
@@ -54,6 +60,8 @@ for group in scenes:
     assert any((s.get('text') or s.get('video')) and not s.get('branch') for s in rows),group
     for s in rows:
         lines+=bool(s.get('text'))
+        if s.get('anim') and s.get('bg','').endswith('_home.webp'):
+            lobbies[Path(s['bg']).stem].add(s['anim'])
         for key,folder in [('bg','images'),('popup','images'),('music','music'),('sound','effects'),
                            ('korean',''),('japanese','')]:
             require(folder,s.get(key))
@@ -63,6 +71,32 @@ for group in scenes:
         for cue in s.get('cues',[]):
             if cue['model']:
                 actors.add(cue['model'])
+gallery=[]
+if (assets/'lobbies/index.json').is_file():
+    gallery=read('lobbies/index.json')
+    assert len({m['model'] for m in gallery}) == len(gallery)
+    for memo in gallery:
+        assert memo['model'] in lobbies and memo['name'],memo['model']
+        require('lobbies',memo['model']+'_preview.webp')
+        require('music',memo['music'])
+        for box in memo['zones']:
+            assert box['w'] > 0 and box['h'] > 0,(memo['model'],box)
+            if box.get('bone'):
+                assert len(box['limits'])==4,box
+                for field in ('dragSpeed', 'releaseSpeed'):
+                    if field in box:
+                        assert 0 < box[field] <= 1,box
+if (assets/'live/index.json').is_file():
+    live=read('live/index.json')
+    for memo in gallery:
+        assert memo['model']+'.webp' in live,memo['model']
+    for name,scene in live.items():
+        for rig in scene['layers']+scene['intro']:
+            require('live',rig+'.skel')
+            require('live',rig+'.atlas')
+        for clip in scene['voices'].values():
+            for path in clip.values():
+                require('live',path)
 for model in actors:
     data=read('cast/'+model+'.json')
     assert 'default' in data['poses']
@@ -71,4 +105,4 @@ for model in actors:
         assert len(layer['uv'])==len(layer['xy'])
         assert all(0<=2*i<len(layer['xy']) for i in layer['triangles'])
 print(Counter(e['category'] for e in episodes))
-print(f'Checked {len(scenes)} scenes, {lines} text entries, {messages} messages and {len(actors)} character models.')
+print(f'Checked {len(scenes)} scenes, {lines} text entries, {messages} messages, {len(actors)} character models and {len(gallery)} Memorial Lobbies.')

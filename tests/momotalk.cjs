@@ -58,8 +58,11 @@ async function checkMomoTalk() {
     assert.equal(await page.locator('#tabs button').last().textContent(), 'Custom')
     await page.locator('#tabs').getByText('MomoTalk', { exact: true }).click()
     await chatReady()
-    assert.equal(await page.locator('#books button').count(), 272)
-    assert.equal(await page.locator('#books .student').count(), 272)
+    const students = await page.evaluate(
+      () => new Set(episodes.filter((e) => e.category === 'MomoTalk').map((e) => e.book)).size,
+    )
+    assert.equal(await page.locator('#books button').count(), students)
+    assert.equal(await page.locator('#books .student').count(), students)
     await page.locator('#books').getByRole('button', { name: 'Airi', exact: true }).click()
     await chatReady()
     assert.equal(await page.locator('#showMessages').getAttribute('aria-selected'), 'true')
@@ -188,7 +191,7 @@ async function checkMomoTalk() {
     await modern.waitForSelector('.ep')
     await modern.locator('#tabs').getByText('MomoTalk', { exact: true }).click()
     await modern.waitForSelector('#chat[aria-busy="false"]')
-    assert.equal(await modern.locator('#books button').count(), 272)
+    assert.equal(await modern.locator('#books button').count(), students)
     await modern.click('#showStories')
     assert.equal(await modern.locator('.story-entry').count(), storyCount)
     assert.deepEqual(errors, [])
