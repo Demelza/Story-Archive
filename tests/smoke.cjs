@@ -30,6 +30,13 @@ async function smoke() {
     assert.equal(await page.textContent('#books'), 'No custom stories yet.')
     assert.equal(await page.locator('.ep:visible').count(), 0)
     await page.locator('#tabs').getByText('Main Story', { exact: true }).click()
+    assert.deepEqual(
+      await page.evaluate(() => [
+        Object.hasOwn(art, 'act1-prologue'),
+        Object.hasOwn(art, 'act2-prologue'),
+      ]),
+      [true, true],
+    )
     await page.locator('#books button').filter({ hasText: '1. Foreclosure Task Force' }).click()
     const chapterBanner = await page.evaluate(() => {
       const options = [...$('chapter').options]

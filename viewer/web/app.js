@@ -243,8 +243,9 @@ const art = {
   'act1-volume6': ['bg_ruinschoolcorridor_sunset', ''],
   'act1-final': ['bg_cs_pv4_017', ''],
   'special-operation-act1-volume1': ['bg_specialoperationroom', ''],
-  prologue: ['bg_view_schale', ''],
-  'act2-volume1': ['bg_presidentoffice2', ''],
+  'act1-prologue': ['bg_view_schale', ''],
+  'act2-prologue': ['bg_cs_pr2_23', ''],
+  'act2-volume1': ['bg_cs_pr2_22', ''],
   'act2-volume2': ['bg_gehennacentral', ''],
   'act2-volume3': ['bg_bridgewingdeck', ''],
   'special-operation-act2-volume1': ['bg_foxhqroom', ''],
@@ -297,7 +298,7 @@ function updateBanner(first, chapterTitle) {
     : legacyKey === 'Final:'
       ? 'act1-final'
       : legacyKey.toLowerCase() === 'prologue'
-        ? 'prologue'
+        ? 'act1-prologue'
         : legacyKey
   const bannerKey = first.bannerKey || inferredKey
   const chapter = chapterTitle.match(/^Chapter (\d+)/)?.[1] || chapterTitle

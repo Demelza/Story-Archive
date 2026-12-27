@@ -371,7 +371,7 @@ sealed class LibraryCompiler
             string? bannerKey = kind switch
             {
                 "Main" => book.StartsWith("Final:", StringComparison.Ordinal) ? "act1-final" : $"act{(second ? 2 : 1)}-volume{v}",
-                "Prologue" => "prologue",
+                "Prologue" => $"act{(second ? 2 : 1)}-prologue",
                 "SpecialOperation" => $"special-operation-act{(second ? 2 : 1)}-volume{v}",
                 _ => null
             };
