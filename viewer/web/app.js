@@ -156,6 +156,7 @@ let current,
   request = 0,
   steps = [],
   battleAt = -1,
+  battleSteps = 0,
   history = [],
   state,
   auto = false,
@@ -802,7 +803,12 @@ function light({ cues = [], speaker, name, text, type, timed }, scene) {
 }
 // The files of a film: picture and sound. In-game cutscenes are recordings that the reader has put in UserAssets/Cutscenes.
 const isCutscene = (s) => /^sccutscene_/.test(s.video ?? '')
-const footage = (s) => (isCutscene(s) ? ['cutscenes/' + s.video] : videos[s.video]?.map((name) => name && 'video/' + name))
+const footage = (s) =>
+  isCutscene(s)
+    ? ['cutscenes/' + s.video]
+    : s.battleVideo
+      ? ['battlevideos/' + s.battleVideo]
+      : videos[s.video]?.map((name) => name && 'video/' + name)
 function advance(choice, quiet = false, hurry = false) {
   if (presenting && !quiet) return
   if (state.at >= steps.length) return
@@ -835,6 +841,7 @@ function advance(choice, quiet = false, hurry = false) {
   state.effect = ''
   state.marks = []
   state.emotes = []
+  if (steps[state.at]?.battleVideo && steps[state.at + 1]?.result) state.at++
   while (++state.at < steps.length) {
     const s = steps[state.at]
     if (s.reset) {
@@ -850,7 +857,7 @@ function advance(choice, quiet = false, hurry = false) {
       continue
     }
     if (s.branch && s.branch !== state.branch) continue
-    if (s.battle) {
+    if (s.battle || s.battleVideo) {
       Object.assign(state, { cast: {}, leaving: {}, place: '', anim: '', camera: WHOLE, weather: [], captions: [], cinema: false, rolling: false })
       delete state.said
     }
@@ -860,7 +867,7 @@ function advance(choice, quiet = false, hurry = false) {
     if (s.menu) state.cinema = s.menu === 'hide'
     if (s.clear || s.menu === 'show') state.captions = []
     // The last line stays in its box during a pause, until the script clears it or the picture changes.
-    if (s.clear || s.menu || s.bg || s.fade || s.video || s.boxless) delete state.said
+    if (s.clear || s.menu || s.bg || s.fade || s.video || s.battleVideo || s.boxless) delete state.said
     if (s.camera) turn(s.camera)
     if (s.shake) state.shake = true
     if (s.weather) state.weather = s.weather
@@ -1347,6 +1354,7 @@ function snapshot(done = false) {
   save(current.id, {
     at: state.at,
     battleAt: battleAt >= 0 ? battleAt : undefined,
+    battleSteps: battleSteps || undefined,
     done: done || !!read(current.id, null)?.done,
     answers: history.filter((x) => x.answer).map((x) => x.answer),
     origin: storyOrigin,
@@ -1356,9 +1364,11 @@ function snapshot(done = false) {
 function storySteps(groups, { battle, groups: ids }) {
   const sequence = []
   battleAt = -1
+  battleSteps = 0
   for (let i = 0; i <= groups.length; i++) {
     if (battle && i === (battle.boundary ?? 0)) {
       battleAt = sequence.length
+      battleSteps = 2
       const message = battle.opponent
         ? 'Your students fought ' + battle.opponent + '.'
         : 'Your students engaged the enemy.'
@@ -1407,10 +1417,15 @@ async function openStory(ep, resume = false) {
   history = []
   const saved = resume ? read(ep.id, null) : null
   // Keep old saves on the same line across imports that add or move a battle.
-  if (saved && saved.battleAt !== battleAt) {
-    if (saved.battleAt >= 0 && saved.at >= saved.battleAt)
-      saved.at = Math.max(saved.battleAt, saved.at - 2)
-    if (battleAt >= 0 && saved.at >= battleAt) saved.at += 2
+  const savedBattleSteps = saved?.battleSteps ?? (saved?.battleAt >= 0 ? 2 : 0)
+  if (saved && (saved.battleAt !== battleAt || savedBattleSteps !== battleSteps)) {
+    const inBattle = saved.battleAt >= 0 &&
+      saved.at >= saved.battleAt && saved.at < saved.battleAt + savedBattleSteps
+    if (saved.battleAt >= 0 && saved.at >= saved.battleAt + savedBattleSteps)
+      saved.at -= savedBattleSteps
+    else if (inBattle) saved.at = saved.battleAt
+    if (battleAt >= 0 && saved.at >= battleAt && !(inBattle && saved.at === battleAt))
+      saved.at += battleSteps
   }
   advance(undefined, true)
   let choice = 0
@@ -1740,6 +1755,17 @@ async function render(fade = null, onward = false, passing = false, first = null
   if (fade && !fade.cross && !(await veil(true, fade, fade.out, stamp))) return
   await loaded
   if (stamp !== frameId || !current || state.at !== view.at) return
+  if (s.battle && !s.result && !s.battleVideoFailed) {
+    delete s.battleVideo
+    try {
+      const response = await fetch('/battlevideos/' + encodeURIComponent(current.id), { method: 'HEAD', cache: 'no-store' })
+      if (response.status === 200) s.battleVideo = current.id
+      else if (response.status !== 204) console.error('Battle video lookup failed:', response.status, current.id)
+    } catch (error) {
+      console.error('Battle video lookup failed:', current.id, error)
+    }
+    if (stamp !== frameId || !current || state.at !== view.at) return
+  }
   // Commit the prepared visuals, motion, audio and text in one browser frame.
   // Image rendering or LAN transfer latency can delay the beat, never its
   // character update relative to dialogue that has already started.
@@ -1756,6 +1782,13 @@ async function render(fade = null, onward = false, passing = false, first = null
     $('veil').style.opacity = $('former').style.opacity = 0
     presentationReady()
     $('dialogue').hidden = $('choices').hidden = $('popup').hidden = $('location').hidden = true
+    if (s.battleVideo) {
+      $('battle').hidden = true
+      music('')
+      $('film').hidden = false
+      play($('film'), 'battlevideos/' + s.battleVideo)
+      return
+    }
     $('battleText').textContent = steps[battleAt].text
     $('battleResult').replaceChildren()
     music(s.result ? current.battle.music || '' : '')
@@ -1889,7 +1922,7 @@ async function render(fade = null, onward = false, passing = false, first = null
   }
 }
 // Whether this passes by itself, without a line.
-const silent = (view) => !view.timeline && !steps[view.at].text && !steps[view.at].video
+const silent = (view) => !view.timeline && !steps[view.at].text && !steps[view.at].video && !steps[view.at].battleVideo
 // The same within an animated scene, where the reader cannot hurry it either.
 const moment = (view) => !!view.anim && !prefs.reduce && silent(view)
 // How long a silent beat stays. Scripts also fade from white to white, or from black to black, to stay there longer.
@@ -2031,14 +2064,22 @@ $('film').onended = () => {
 // No recording of this cutscene, or one that the browser cannot play.
 $('film').onerror = () => {
   const s = current && steps[state.at]
-  if (!s || $('film').hidden || !isCutscene(s)) return
+  if (!s || $('film').hidden) return
+  if (s.battleVideo) {
+    console.error('User-provided battle video could not be played:', s.battleVideo)
+    delete s.battleVideo
+    s.battleVideoFailed = true
+    render()
+    return
+  }
+  if (!isCutscene(s)) return
   $('film').hidden = true
   $('cutscene').hidden = false
   schedule()
 }
 $('stage').onclick = (e) => {
   if (e.target.closest('button')) return
-  if (current && isCutscene(steps[state.at])) next(true)
+  if (current && (isCutscene(steps[state.at]) || steps[state.at]?.battleVideo)) next(true)
   else next()
 }
 $('exit').onclick = exit

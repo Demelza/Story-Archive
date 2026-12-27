@@ -18,6 +18,28 @@ async function smoke() {
     const ready = () => page.waitForSelector('#stage[aria-busy="false"]')
     await page.goto(base)
     await page.waitForSelector('.ep')
+    const battleVideoBehavior = await page.evaluate(() => {
+      const episode = episodes.find((item) => item.battle)
+      if (!episode) return null
+      const groups = Array.from({ length: (episode.battle.boundary ?? 0) + 1 }, () => [])
+      const sequence = storySteps(groups, { battle: episode.battle, groups: groups.map((_, i) => i), id: episode.id })
+      return {
+        sceneGroups: sequence.filter((step) => step.reset).length,
+        expectedSceneGroups: groups.length,
+        battleSteps,
+        fallback: sequence.filter((step) => step.battle).length,
+      }
+    })
+    assert.ok(battleVideoBehavior)
+    assert.deepEqual(
+      battleVideoBehavior,
+      {
+        sceneGroups: battleVideoBehavior.expectedSceneGroups,
+        expectedSceneGroups: battleVideoBehavior.expectedSceneGroups,
+        battleSteps: 2,
+        fallback: 2,
+      },
+    )
     assert.deepEqual(
       await page.evaluate(() => [
         bannerUrl('bg_view_schale'),

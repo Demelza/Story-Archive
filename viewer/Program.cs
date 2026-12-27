@@ -48,6 +48,7 @@ if (args.Contains("--compile"))
 }
 // Recordings of the in-game cutscenes, supplied by the user.
 string cutscenes = Path.GetFullPath(Path.Combine("UserAssets", "Cutscenes"));
+string battleVideos = Path.GetFullPath(Path.Combine("UserAssets", "BattleVideos"));
 string settings = Path.GetFullPath(Path.Combine("UserAssets", "settings.json"));
 var writing = new SemaphoreSlim(1);
 string assets = Path.GetFullPath(args.FirstOrDefault(x => !x.StartsWith("--")) ?? "Assets");
@@ -57,6 +58,9 @@ if (!File.Exists(Path.Combine(assets, "library.json")))
     Environment.ExitCode = 1;
     return;
 }
+try { BattleIndex.WriteBattleVideoGuide(Path.Combine(assets, "library.json"), battleVideos); }
+catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+{ Console.Error.WriteLine($"Could not update BattleVideos README: {e.Message}"); }
 var cast = new Portrait(Path.Combine(assets, "cast"));
 var web = Path.Join(AppContext.BaseDirectory, "web");
 int port = 48931;
@@ -165,6 +169,15 @@ async Task Serve(HttpContext ctx)
             var relative = Uri.UnescapeDataString(path[1..]);
             if (relative.Contains("..") || relative.Count(c => c == '/') > 1) { response.StatusCode = 400; return; }
             file = Path.Join(assets, relative);
+        }
+        else if (Regex.Match(path, @"^/battlevideos/([a-zA-Z0-9_-]+)$") is { Success: true } battleVideo)
+        {
+            response.Headers["Cache-Control"] = "no-cache";
+            file = !Directory.Exists(battleVideos) ? "" : Directory.EnumerateFiles(battleVideos)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".webm" or ".mp4"
+                    && Path.GetFileNameWithoutExtension(f).Equals(battleVideo.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
+                .OrderDescending(StringComparer.OrdinalIgnoreCase).FirstOrDefault() ?? "";
+            if (request.Method == "HEAD" && !File.Exists(file)) { response.StatusCode = 204; return; }
         }
         else if (Regex.Match(path, @"^/cutscenes/([a-zA-Z0-9_]+)$") is { Success: true } cutscene)
         {

@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text;
+using System.Text.RegularExpressions;
 using static FlatRow;
 
 // Boundary is the number of scene groups before the fight. Zero means
@@ -79,6 +81,63 @@ static class BattleIndex
         File.Move(Library + ".tmp", Library, true);
         Console.WriteLine($"{updated.Count(e => e.Battle != null)} story battles, " +
                           $"{updated.Count(e => e.Battle?.Defeat == true)} scripted defeats");
+    }
+
+    public static void WriteBattleVideoGuide(string library, string directory)
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var episodes = JsonSerializer.Deserialize<List<Episode>>(File.ReadAllText(library), options)
+            ?? throw new InvalidDataException("Battle video guide: library is empty.");
+        Directory.CreateDirectory(directory);
+        var guide = new StringBuilder("""
+            # Battle video overrides
+
+            Place your own `.mp4` or `.webm` recordings in this folder to replace the corresponding battle interlude in Story Archive. Name each file with the episode ID shown in the table below, for example `m10002.mp4`. The recording plays in place of the generated battle and result screens, and its audio comes from the video.
+
+            The table below lists the story and event battles recognized by Story Archive in your imported library. The list is refreshed when the viewer starts.
+
+            Use only one video per battle. The viewer checks for a recording each time the battle is reached, so adding or removing a file does not require a restart. Files in this folder, including this generated README, are ignored by git; do not commit recordings.
+
+            | File name | Battle in Story Archive |
+            |---|---|
+            """);
+        guide.AppendLine();
+        static int Number(string? text, string pattern, int fallback)
+        {
+            var match = Regex.Match(text ?? "", pattern, RegexOptions.IgnoreCase);
+            return match.Success && int.TryParse(match.Groups[1].Value, out var value) ? value : fallback;
+        }
+        static int Act(Episode episode) =>
+            Number(episode.BannerKey, @"(?:^|-)act(\d+)(?:-|$)",
+                Number(episode.Book, @"^Act (\d+)\b", 1));
+        static int Volume(Episode episode)
+        {
+            if (episode.BannerKey?.Contains("prologue", StringComparison.OrdinalIgnoreCase) == true) return 0;
+            if (episode.BannerKey?.Contains("special-operation", StringComparison.OrdinalIgnoreCase) == true) return int.MaxValue;
+            if (episode.BannerKey?.Contains("final", StringComparison.OrdinalIgnoreCase) == true) return int.MaxValue - 1;
+            return Number(episode.BannerKey, @"(?:^|-)volume(\d+)(?:-|$)",
+                Number(episode.Book, @"^(\d+)\.", int.MaxValue - 2));
+        }
+        foreach (var episode in episodes
+            .Where(e => e.Battle != null && e.Category is "Main Story" or "Events")
+            .OrderBy(e => e.Category == "Main Story" ? 0 : 1)
+            .ThenBy(e => e.Category == "Main Story" ? Act(e) : 0)
+            .ThenBy(e => e.Category == "Main Story" ? Volume(e) : 0)
+            .ThenBy(e => e.Book, StringComparer.Ordinal)
+            .ThenBy(e => Number(e.Chapter, @"^Chapter\s+(\d+)\b", int.MaxValue))
+            .ThenBy(e => e.EpisodeNumber > 0 ? e.EpisodeNumber : int.MaxValue))
+        {
+            static string Cell(string value) => value.Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
+            string story = episode.Category == "Events" ? "Event: " : "Main Story: ";
+            guide.Append("| `").Append(Cell(episode.Id)).Append("` | ")
+                .Append(Cell(story + episode.Book + " — " + episode.Chapter
+                    + (episode.EpisodeNumber > 0 ? $" — Episode {episode.EpisodeNumber}" : "")
+                    + " — " + episode.Title))
+                .AppendLine(" |");
+        }
+        var path = Path.Combine(directory, "README.md");
+        var text = guide.ToString();
+        if (!File.Exists(path) || File.ReadAllText(path) != text) File.WriteAllText(path, text);
     }
 
     // ScenarioMode specifies the encounter and result, but has no enemy
