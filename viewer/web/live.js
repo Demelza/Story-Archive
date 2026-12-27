@@ -253,9 +253,8 @@
   // Where on the lobby a point of the stage is, both counted from the middle: x and y from -0.5 to 0.5.
   const spot = (x, y, width, height, middle) => ({ x: x * width, y: y * height + middle - FLOOR })
 
-  // Two students spell the name of their opening in another way (Start_Idle_1, Start_idle_01).
-  const openingOf = (data, touch) =>
-    data.animations.find(({ name }) => (touch ? /^Start_Idle_0?1$/i.test(name) : name === 'Start_Idle_01'))?.name
+  // Three scenes spell the name of their opening in another way (Start_Idle_1, Start_idle_01, start_Idle_01).
+  const openingOf = (data) => data.animations.find(({ name }) => /^Start_Idle_0?1$/i.test(name))?.name
 
   // Whether the closeup has yet to come to rest.
   function starting() {
@@ -394,7 +393,7 @@
           speak(scene, event, options)
         },
       })
-      const rig = { skeleton, state, data, toggles, opening: openingOf(data, touch), silent: new Map(), posing: false, pages: atlas.pages, pma: atlas.pages[0]?.pma ?? false }
+      const rig = { skeleton, state, data, toggles, opening: openingOf(data), silent: new Map(), posing: false, pages: atlas.pages, pma: atlas.pages[0]?.pma ?? false }
       rest(rig)
       return rig
     }
